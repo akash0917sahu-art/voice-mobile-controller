@@ -1,0 +1,60 @@
+package com.voicemobile.controller.domain.model
+
+sealed interface VoiceCommand {
+    data class OpenApp(val appQuery: String) : VoiceCommand
+
+    data class Navigate(val target: NavigationTarget) : VoiceCommand
+
+    data class Scroll(val direction: ScrollDirection) : VoiceCommand
+
+    data class TapTarget(val targetText: String) : VoiceCommand
+
+    data class TypeText(val text: String) : VoiceCommand
+
+    data class Volume(val action: VolumeAction) : VoiceCommand
+
+    data class Torch(val enabled: Boolean?) : VoiceCommand
+
+    data class OpenSettings(val section: SettingsSection) : VoiceCommand
+
+    data object StopListening : VoiceCommand
+
+    data object Help : VoiceCommand
+
+    data class Unknown(val rawText: String) : VoiceCommand
+}
+
+enum class NavigationTarget {
+    BACK,
+    HOME,
+    RECENTS,
+    NOTIFICATIONS,
+    QUICK_SETTINGS,
+    LOCK_SCREEN,
+    SCREENSHOT
+}
+
+enum class ScrollDirection {
+    UP,
+    DOWN,
+    LEFT,
+    RIGHT
+}
+
+enum class VolumeAction {
+    UP,
+    DOWN,
+    MUTE,
+    UNMUTE,
+    MAX
+}
+
+enum class SettingsSection {
+    WIFI,
+    BLUETOOTH,
+    ACCESSIBILITY,
+    DISPLAY,
+    SOUND,
+    APPS,
+    GENERAL
+}

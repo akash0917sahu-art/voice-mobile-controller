@@ -1,0 +1,281 @@
+package com.voicemobile.controller.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.voicemobile.controller.data.PrivilegedBridgeMode
+import com.voicemobile.controller.data.UserSettings
+import com.voicemobile.controller.voice.VoiceLanguage
+
+@Composable
+fun SettingsScreen(
+    settings: UserSettings,
+    bridgeStatusMessage: String?,
+    isRootBinaryPresent: Boolean,
+    isRishBinaryPresent: Boolean,
+    onLanguageSelected: (VoiceLanguage) -> Unit,
+    onTtsToggle: (Boolean) -> Unit,
+    onContinuousToggle: (Boolean) -> Unit,
+    onBridgeModeSelected: (PrivilegedBridgeMode) -> Unit,
+    onTestBridge: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Translate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Recognition Language",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    VoiceLanguage.entries.forEach { language ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onLanguageSelected(language) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = settings.language == language,
+                                onClick = { onLanguageSelected(language) }
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = language.displayName,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.VolumeUp,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Voice & Feedback",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Spoken TTS Confirmation", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Speaks back execution results and pauses mic while speaking",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.ttsEnabled,
+                            onCheckedChange = onTtsToggle
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Continuous Listening Mode", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Keeps a microphone foreground service active for hands-free control",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.continuousListenEnabled,
+                            onCheckedChange = onContinuousToggle
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onOpenAccessibilitySettings,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Accessibility")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenBatterySettings,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Battery")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Optional Root / Shizuku Bridge",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+
+                    Text(
+                        text = "Disabled by default. Enable only if you want shell fallback commands (su or rish) when Accessibility Service is off. Requires explicit device root or Shizuku authorization.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    BridgeOptionRow(
+                        label = "Disabled (Recommended)",
+                        detail = "Use standard Android Accessibility & public APIs only",
+                        selected = settings.privilegedBridgeMode == PrivilegedBridgeMode.DISABLED,
+                        onSelect = { onBridgeModeSelected(PrivilegedBridgeMode.DISABLED) }
+                    )
+                    BridgeOptionRow(
+                        label = "Shizuku (rish)",
+                        detail = if (isRishBinaryPresent) "rish binary detected" else "rish binary not found in standard paths",
+                        selected = settings.privilegedBridgeMode == PrivilegedBridgeMode.SHIZUKU_RISH,
+                        onSelect = { onBridgeModeSelected(PrivilegedBridgeMode.SHIZUKU_RISH) }
+                    )
+                    BridgeOptionRow(
+                        label = "Root (su)",
+                        detail = if (isRootBinaryPresent) "su binary detected" else "su binary not found in standard paths",
+                        selected = settings.privilegedBridgeMode == PrivilegedBridgeMode.ROOT_SU,
+                        onSelect = { onBridgeModeSelected(PrivilegedBridgeMode.ROOT_SU) }
+                    )
+
+                    if (settings.privilegedBridgeMode != PrivilegedBridgeMode.DISABLED) {
+                        FilledTonalButton(onClick = onTestBridge) {
+                            Text("Test Bridge Connection")
+                        }
+                    }
+
+                    if (!bridgeStatusMessage.isNullOrBlank()) {
+                        Text(
+                            text = bridgeStatusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BridgeOptionRow(
+    label: String,
+    detail: String,
+    selected: Boolean,
+    onSelect: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onSelect() }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = onSelect)
+        Spacer(modifier = Modifier.width(6.dp))
+        Column {
+            Text(text = label, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

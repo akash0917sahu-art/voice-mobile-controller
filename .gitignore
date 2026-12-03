@@ -1,0 +1,29 @@
+# Built files
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+bin/
+gen/
+out/
+build/
+
+# Local configuration
+local.properties
+.gradle/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Android Studio / IntelliJ
+*.iml
+.idea/
+*.ipr
+*.iws
+.navigation/
+
+# OS / Misc
+.DS_Store
+Thumbs.db
+*.log

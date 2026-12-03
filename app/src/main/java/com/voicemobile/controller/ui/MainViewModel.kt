@@ -1,0 +1,267 @@
+package com.voicemobile.controller.ui
+
+import android.Manifest
+import android.app.Application
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.voicemobile.controller.data.AppPreferences
+import com.voicemobile.controller.data.PrivilegedBridgeMode
+import com.voicemobile.controller.data.UserSettings
+import com.voicemobile.controller.domain.model.CommandLogEntry
+import com.voicemobile.controller.domain.model.VoiceCommand
+import com.voicemobile.controller.domain.parser.VoiceCommandParser
+import com.voicemobile.controller.executor.DeviceActionExecutor
+import com.voicemobile.controller.executor.PrivilegedCommandBridge
+import com.voicemobile.controller.service.AccessibilityBridge
+import com.voicemobile.controller.service.VoiceForegroundService
+import com.voicemobile.controller.voice.ListenerState
+import com.voicemobile.controller.voice.TtsFeedbackManager
+import com.voicemobile.controller.voice.VoiceLanguage
+import com.voicemobile.controller.voice.VoiceListenerManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
+
+data class PermissionStatus(
+    val hasMicPermission: Boolean = false,
+    val isAccessibilityConnected: Boolean = false,
+    val isAccessibilityEnabledInSettings: Boolean = false,
+    val hasOverlayPermission: Boolean = false,
+    val hasNotificationPermission: Boolean = true,
+    val isBatteryOptimizationIgnored: Boolean = false,
+    val isSpeechAvailable: Boolean = true
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val appContext = application.applicationContext
+    private val preferences = AppPreferences(appContext)
+    private val privilegedBridge = PrivilegedCommandBridge()
+    private val actionExecutor = DeviceActionExecutor(appContext, privilegedBridge)
+    private val logIdCounter = AtomicLong(1L)
+
+    private lateinit var voiceListener: VoiceListenerManager
+    private lateinit var ttsManager: TtsFeedbackManager
+
+    val settings: StateFlow<UserSettings> = preferences.settings
+
+    private val _permissions = MutableStateFlow(PermissionStatus())
+    val permissions: StateFlow<PermissionStatus> = _permissions.asStateFlow()
+
+    private val _logs = MutableStateFlow<List<CommandLogEntry>>(emptyList())
+    val logs: StateFlow<List<CommandLogEntry>> = _logs.asStateFlow()
+
+    private val _lastParsedSummary = MutableStateFlow<String?>(null)
+    val lastParsedSummary: StateFlow<String?> = _lastParsedSummary.asStateFlow()
+
+    private val _bridgeStatusMessage = MutableStateFlow<String?>(null)
+    val bridgeStatusMessage: StateFlow<String?> = _bridgeStatusMessage.asStateFlow()
+
+    private val _navigateToCommandsTab = MutableStateFlow(false)
+    val navigateToCommandsTab: StateFlow<Boolean> = _navigateToCommandsTab.asStateFlow()
+
+    val listenerState: StateFlow<ListenerState>
+    val partialTranscript: StateFlow<String>
+    val rmsDb: StateFlow<Float>
+    val listenerError: StateFlow<String?>
+
+    init {
+        ttsManager = TtsFeedbackManager(
+            context = appContext,
+            onSpeechStart = { voiceListener.pauseForTts() },
+            onSpeechDone = { voiceListener.resumeAfterTts() }
+        )
+        voiceListener = VoiceListenerManager(
+            context = appContext,
+            onTranscriptFinalized = { transcript ->
+                processCommand(transcript)
+            }
+        )
+
+        listenerState = voiceListener.state
+        partialTranscript = voiceListener.partialText
+        rmsDb = voiceListener.rmsDb
+        listenerError = voiceListener.errorMessage
+
+        val initialSettings = settings.value
+        voiceListener.setLanguage(initialSettings.language)
+        ttsManager.setLanguage(initialSettings.language)
+        ttsManager.setEnabled(initialSettings.ttsEnabled)
+
+        observeBridges()
+        refreshPermissions()
+    }
+
+    private fun observeBridges() {
+        viewModelScope.launch {
+            AccessibilityBridge.isConnected.collectLatest {
+                refreshPermissions()
+            }
+        }
+        viewModelScope.launch {
+            VoiceForegroundService.stopRequested.collectLatest { stopRequested ->
+                if (stopRequested) {
+                    preferences.setContinuousListenEnabled(false)
+                    voiceListener.stopListening()
+                }
+            }
+        }
+    }
+
+    fun refreshPermissions() {
+        val micGranted = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+
+        val overlayGranted = Settings.canDrawOverlays(appContext)
+        val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val batteryIgnored = powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) == true
+
+        _permissions.value = PermissionStatus(
+            hasMicPermission = micGranted,
+            isAccessibilityConnected = AccessibilityBridge.isConnected.value,
+            isAccessibilityEnabledInSettings = AccessibilityBridge.isServiceEnabledInSystemSettings(appContext),
+            hasOverlayPermission = overlayGranted,
+            hasNotificationPermission = notifGranted,
+            isBatteryOptimizationIgnored = batteryIgnored,
+            isSpeechAvailable = voiceListener.isAvailable
+        )
+    }
+
+    fun toggleListening() {
+        refreshPermissions()
+        if (!_permissions.value.hasMicPermission) return
+
+        if (listenerState.value != ListenerState.IDLE) {
+            setContinuousListening(false)
+            voiceListener.stopListening()
+        } else {
+            voiceListener.setContinuousMode(settings.value.continuousListenEnabled)
+            if (settings.value.continuousListenEnabled) {
+                VoiceForegroundService.start(appContext)
+            }
+            voiceListener.startListening()
+        }
+    }
+
+    fun setContinuousListening(enabled: Boolean) {
+        preferences.setContinuousListenEnabled(enabled)
+        voiceListener.setContinuousMode(enabled)
+
+        if (enabled) {
+            refreshPermissions()
+            if (_permissions.value.hasMicPermission) {
+                VoiceForegroundService.start(appContext)
+                if (listenerState.value == ListenerState.IDLE) {
+                    voiceListener.startListening()
+                }
+            }
+        } else {
+            VoiceForegroundService.stop(appContext)
+            if (listenerState.value != ListenerState.IDLE) {
+                voiceListener.stopListening()
+            }
+        }
+    }
+
+    fun setLanguage(language: VoiceLanguage) {
+        preferences.setLanguage(language)
+        voiceListener.setLanguage(language)
+        ttsManager.setLanguage(language)
+    }
+
+    fun setTtsEnabled(enabled: Boolean) {
+        preferences.setTtsEnabled(enabled)
+        ttsManager.setEnabled(enabled)
+    }
+
+    fun setPrivilegedBridgeMode(mode: PrivilegedBridgeMode) {
+        preferences.setPrivilegedBridgeMode(mode)
+        _bridgeStatusMessage.value = null
+    }
+
+    fun testPrivilegedBridge() {
+        val mode = settings.value.privilegedBridgeMode
+        if (mode == PrivilegedBridgeMode.DISABLED) {
+            _bridgeStatusMessage.value = "Bridge is disabled. Select Root or Shizuku first."
+            return
+        }
+        viewModelScope.launch {
+            val result = privilegedBridge.testBridge(mode)
+            _bridgeStatusMessage.value = result.message
+        }
+    }
+
+    fun isBridgeBinaryDetected(mode: PrivilegedBridgeMode): Boolean {
+        return privilegedBridge.isBinaryLikelyPresent(mode)
+    }
+
+    fun processCommand(rawInput: String) {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return
+
+        val command = VoiceCommandParser.parse(trimmed)
+        val parsedSummary = VoiceCommandParser.describe(command)
+        _lastParsedSummary.value = parsedSummary
+
+        viewModelScope.launch {
+            if (command is VoiceCommand.StopListening) {
+                setContinuousListening(false)
+                voiceListener.stopListening()
+            } else if (command is VoiceCommand.Help) {
+                _navigateToCommandsTab.value = true
+            }
+
+            val result = actionExecutor.execute(command, settings.value.privilegedBridgeMode)
+
+            val entry = CommandLogEntry(
+                id = logIdCounter.getAndIncrement(),
+                timestampMillis = System.currentTimeMillis(),
+                rawTranscript = trimmed,
+                parsedSummary = parsedSummary,
+                success = result.success,
+                resultMessage = result.message
+            )
+            _logs.value = (listOf(entry) + _logs.value).take(60)
+
+            if (settings.value.ttsEnabled && result.spokenFeedback.isNotBlank()) {
+                ttsManager.speak(result.spokenFeedback)
+            }
+        }
+    }
+
+    fun consumeCommandsTabNavigation() {
+        _navigateToCommandsTab.value = false
+    }
+
+    fun clearLogs() {
+        _logs.value = emptyList()
+    }
+
+    override fun onCleared() {
+        VoiceForegroundService.stop(appContext)
+        voiceListener.destroy()
+        ttsManager.shutdown()
+        actionExecutor.release()
+        super.onCleared()
+    }
+}

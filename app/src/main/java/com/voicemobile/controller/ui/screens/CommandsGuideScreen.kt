@@ -1,0 +1,231 @@
+package com.voicemobile.controller.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+private data class CommandExample(
+    val title: String,
+    val english: String,
+    val hinglish: String,
+    val hindi: String,
+    val testPhrase: String
+)
+
+private data class CommandCategory(
+    val name: String,
+    val examples: List<CommandExample>
+)
+
+private val commandCategories = listOf(
+    CommandCategory(
+        name = "App Launching",
+        examples = listOf(
+            CommandExample(
+                title = "Open any installed app",
+                english = "open WhatsApp / launch YouTube",
+                hinglish = "YouTube kholo / WhatsApp chalu karo",
+                hindi = "व्हाट्सएप खोलो / यूट्यूब खोलो",
+                testPhrase = "open Settings"
+            )
+        )
+    ),
+    CommandCategory(
+        name = "Global Navigation & System",
+        examples = listOf(
+            CommandExample(
+                title = "Go Back",
+                english = "back / go back",
+                hinglish = "back jao / piche jao",
+                hindi = "वापस जाओ / बैक",
+                testPhrase = "back jao"
+            ),
+            CommandExample(
+                title = "Home Screen",
+                english = "home / go home",
+                hinglish = "home jao / ghar jao",
+                hindi = "होम जाओ",
+                testPhrase = "home jao"
+            ),
+            CommandExample(
+                title = "Recent Apps",
+                english = "recents / recent apps",
+                hinglish = "recent dikhao",
+                hindi = "रीसेंट ऐप्स",
+                testPhrase = "recents"
+            ),
+            CommandExample(
+                title = "Notifications & Quick Settings",
+                english = "open notifications / quick settings",
+                hinglish = "notification kholo / quick settings",
+                hindi = "नोटिफिकेशन खोलो",
+                testPhrase = "open notifications"
+            ),
+            CommandExample(
+                title = "Screenshot & Lock Screen (API 28+)",
+                english = "take screenshot / lock screen",
+                hinglish = "screenshot lo / phone lock karo",
+                hindi = "स्क्रीनशॉट लो / लॉक स्क्रीन",
+                testPhrase = "take screenshot"
+            )
+        )
+    ),
+    CommandCategory(
+        name = "Screen Interaction (Tap, Scroll, Type)",
+        examples = listOf(
+            CommandExample(
+                title = "Tap UI Element by Label",
+                english = "tap search / click login",
+                hinglish = "search pe tap karo / submit dabao",
+                hindi = "सर्च दबाओ",
+                testPhrase = "tap search"
+            ),
+            CommandExample(
+                title = "Scroll Screen",
+                english = "scroll down / scroll up / scroll left / right",
+                hinglish = "niche scroll karo / upar jao",
+                hindi = "नीचे स्क्रॉल करो / ऊपर जाओ",
+                testPhrase = "scroll down"
+            ),
+            CommandExample(
+                title = "Type Into Text Field",
+                english = "type hello world",
+                hinglish = "likho namaste dosto",
+                hindi = "लिखो नमस्ते",
+                testPhrase = "type hello world"
+            )
+        )
+    ),
+    CommandCategory(
+        name = "Device Hardware & Settings",
+        examples = listOf(
+            CommandExample(
+                title = "Volume & Mute",
+                english = "volume up / volume down / mute",
+                hinglish = "volume badhao / awaz kam karo",
+                hindi = "वॉल्यूम बढ़ाओ / आवाज कम करो",
+                testPhrase = "volume badhao"
+            ),
+            CommandExample(
+                title = "Flashlight / Torch",
+                english = "torch on / torch off",
+                hinglish = "torch jalao / torch band karo",
+                hindi = "टॉर्च ऑन / टॉर्च ऑफ",
+                testPhrase = "torch on"
+            ),
+            CommandExample(
+                title = "System Settings Shortcuts",
+                english = "open wifi settings / bluetooth settings",
+                hinglish = "Wi-Fi settings kholo / display settings",
+                hindi = "वाईफाई सेटिंग्स / सेटिंग्स खोलो",
+                testPhrase = "Wi-Fi settings kholo"
+            )
+        )
+    )
+)
+
+@Composable
+fun CommandsGuideScreen(
+    onTryCommand: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Text(
+                text = "Hindi, Hinglish & English Voice Guide",
+                style = MaterialTheme.typography.headlineSmall
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Tap the play button on any example to test it immediately.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        items(commandCategories) { category ->
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = category.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    category.examples.forEach { example ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = example.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "EN: ${example.english}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Hinglish: ${example.hinglish}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "HI: ${example.hindi}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            FilledTonalIconButton(
+                                onClick = { onTryCommand(example.testPhrase) }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Try ${example.testPhrase}"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
