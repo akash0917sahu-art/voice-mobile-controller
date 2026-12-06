@@ -53,6 +53,8 @@ class CoreFunctionalityFixTest {
             ActionResult(true, "Opened Contacts", "कॉन्टैक्ट्स खोल रहा हूँ।", lang, true)
         override fun closeApp(appQuery: String?, lang: LanguageStyle): ActionResult =
             ActionResult(true, "Closed")
+        override suspend fun searchInApp(appQuery: String?, query: String, lang: LanguageStyle): ActionResult =
+            ActionResult(true, "Searched $query in ${appQuery ?: "screen"}")
         override suspend fun executeDeviceCommand(
             command: VoiceCommand,
             lang: LanguageStyle,
@@ -61,7 +63,7 @@ class CoreFunctionalityFixTest {
             executed.add(command)
             val feedback = when (command) {
                 is VoiceCommand.OpenApp -> "जी सर, ${command.appQuery} खोल रहा हूँ।"
-                is VoiceCommand.Flashlight -> if (command.turnOn) "फ्लैशलाइट ऑन कर दी है।" else "फ्लैशलाइट ऑफ कर दी है।"
+                is VoiceCommand.Torch -> if (command.enabled != false) "फ्लैशलाइट ऑन कर दी है।" else "फ्लैशलाइट ऑफ कर दी है।"
                 is VoiceCommand.Volume -> "वॉल्यूम अपडेट कर दिया गया है।"
                 is VoiceCommand.Navigate -> "नेविगेशन पूरा हुआ।"
                 else -> "आदेश पूरा हुआ।"
@@ -85,8 +87,8 @@ class CoreFunctionalityFixTest {
         assertEquals(VoiceCommand.OpenApp("settings"), SemanticIntentAnalyzer.analyze("Settings kholo").command)
 
         // 6-7. Torch Control
-        assertEquals(VoiceCommand.Flashlight(true), SemanticIntentAnalyzer.analyze("Torch on karo").command)
-        assertEquals(VoiceCommand.Flashlight(false), SemanticIntentAnalyzer.analyze("Torch off karo").command)
+        assertEquals(VoiceCommand.Torch(true), SemanticIntentAnalyzer.analyze("Torch on karo").command)
+        assertEquals(VoiceCommand.Torch(false), SemanticIntentAnalyzer.analyze("Torch off karo").command)
 
         // 8-9. Volume Control
         assertEquals(VoiceCommand.Volume(VolumeAction.DOWN), SemanticIntentAnalyzer.analyze("Volume kam karo").command)
@@ -151,10 +153,10 @@ class CoreFunctionalityFixTest {
     @Test
     fun `english fallback transliteration never drops Devanagari text silently`() {
         val hindiLine = "जी सर, WhatsApp सफलतापूर्वक खुल गया है।"
-        val spoken = DevanagariTransliterator.toSpeakableHinglish(hindiLine)
+        val spoken = DevanagariTransliterator.transliterate(hindiLine)
         assertTrue(spoken.isNotBlank())
         assertTrue(spoken.contains("WhatsApp"))
-        assertFalse(spoken.any { it in '\u0900'..'\u097F' })
+        assertFalse(DevanagariTransliterator.containsDevanagari(spoken))
 
         val debug = CommandDebugSnapshot(
             recognizedText = "WhatsApp kholo",
