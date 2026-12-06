@@ -29,9 +29,11 @@ import com.voicemobile.controller.executor.DeviceCallState
 import com.voicemobile.controller.executor.HttpLlmIntentClassifier
 import com.voicemobile.controller.executor.PrivilegedCommandBridge
 import com.voicemobile.controller.service.AccessibilityBridge
+import com.voicemobile.controller.service.NotificationBridge
 import com.voicemobile.controller.service.VoiceForegroundService
 import com.voicemobile.controller.voice.ListenerState
 import com.voicemobile.controller.voice.TtsFeedbackManager
+import com.voicemobile.controller.voice.TtsVoiceOption
 import com.voicemobile.controller.voice.VoiceLanguage
 import com.voicemobile.controller.voice.VoiceListenerManager
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,11 +50,21 @@ data class PermissionStatus(
     val isAccessibilityEnabledInSettings: Boolean = false,
     val hasOverlayPermission: Boolean = false,
     val hasNotificationPermission: Boolean = true,
+    val isNotificationAccessEnabled: Boolean = false,
+    val hasWriteSettingsPermission: Boolean = false,
     val isBatteryOptimizationIgnored: Boolean = false,
     val isSpeechAvailable: Boolean = true,
     val hasContactsPermission: Boolean = false,
     val hasCallPhonePermission: Boolean = false,
     val hasPhoneStatePermission: Boolean = false
+)
+
+data class ConnectedAppsStatus(
+    val whatsAppInstalled: Boolean = false,
+    val youTubeInstalled: Boolean = false,
+    val mapsInstalled: Boolean = false,
+    val chromeInstalled: Boolean = false,
+    val internetConnected: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -89,6 +101,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _permissions = MutableStateFlow(PermissionStatus())
     val permissions: StateFlow<PermissionStatus> = _permissions.asStateFlow()
 
+    private val _connectedApps = MutableStateFlow(ConnectedAppsStatus())
+    val connectedApps: StateFlow<ConnectedAppsStatus> = _connectedApps.asStateFlow()
+
     private val _logs = MutableStateFlow<List<CommandLogEntry>>(emptyList())
     val logs: StateFlow<List<CommandLogEntry>> = _logs.asStateFlow()
 
@@ -115,6 +130,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val rmsDb: StateFlow<Float>
     val listenerError: StateFlow<String?>
     val isSpeaking: StateFlow<Boolean>
+    val availableTtsVoices: StateFlow<List<TtsVoiceOption>>
 
     init {
         ttsManager = TtsFeedbackManager(
@@ -125,7 +141,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         voiceListener = VoiceListenerManager(
             context = appContext,
             onTranscriptFinalized = { transcript ->
-                processCommand(transcript)
+                processCommand(transcript, fromVoiceInput = true)
             }
         )
 
@@ -134,6 +150,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         rmsDb = voiceListener.rmsDb
         listenerError = voiceListener.errorMessage
         isSpeaking = ttsManager.isSpeaking
+        availableTtsVoices = ttsManager.availableVoices
 
         val initialSettings = settings.value
         voiceListener.setLanguage(initialSettings.language)
@@ -141,6 +158,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ttsManager.setEnabled(initialSettings.ttsEnabled)
         ttsManager.setSpeechRate(initialSettings.ttsSpeechRate)
         ttsManager.setSpeechVolume(initialSettings.ttsVolume)
+        ttsManager.setPreferredVoiceName(initialSettings.ttsVoiceName)
 
         observeBridges()
         refreshPermissions()
@@ -149,6 +167,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun observeBridges() {
         viewModelScope.launch {
             AccessibilityBridge.isConnected.collectLatest {
+                refreshPermissions()
+            }
+        }
+        viewModelScope.launch {
+            NotificationBridge.isConnected.collectLatest {
                 refreshPermissions()
             }
         }
@@ -178,6 +201,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val overlayGranted = Settings.canDrawOverlays(appContext)
+        val writeSettingsGranted = actionExecutor.isWriteSettingsGranted()
+        val notifAccessGranted = actionExecutor.isNotificationAccessEnabled()
         val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val batteryIgnored = powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) == true
 
@@ -187,11 +212,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isAccessibilityEnabledInSettings = AccessibilityBridge.isServiceEnabledInSystemSettings(appContext),
             hasOverlayPermission = overlayGranted,
             hasNotificationPermission = notifGranted,
+            isNotificationAccessEnabled = notifAccessGranted,
+            hasWriteSettingsPermission = writeSettingsGranted,
             isBatteryOptimizationIgnored = batteryIgnored,
             isSpeechAvailable = voiceListener.isAvailable,
             hasContactsPermission = contactsGranted,
             hasCallPhonePermission = callGranted,
             hasPhoneStatePermission = phoneStateGranted
+        )
+
+        _connectedApps.value = ConnectedAppsStatus(
+            whatsAppInstalled = actionExecutor.isWhatsAppInstalled(),
+            youTubeInstalled = actionExecutor.isYouTubeInstalled(),
+            mapsInstalled = actionExecutor.isMapsInstalled(),
+            chromeInstalled = actionExecutor.isChromeInstalled(),
+            internetConnected = actionExecutor.isInternetAvailable()
         )
     }
 
@@ -206,6 +241,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshPermissions()
         if (!_permissions.value.hasMicPermission) return
 
+        // Interrupt TTS if currently speaking and immediately listen
+        if (ttsManager.isSpeaking.value) {
+            ttsManager.stop()
+            voiceListener.setContinuousMode(settings.value.continuousListenEnabled)
+            voiceListener.startListening()
+            return
+        }
+
         if (listenerState.value != ListenerState.IDLE) {
             setContinuousListening(false)
             voiceListener.stopListening()
@@ -218,6 +261,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun stopSpeaking() {
+        ttsManager.stop()
+    }
+
     fun setContinuousListening(enabled: Boolean) {
         preferences.setContinuousListenEnabled(enabled)
         voiceListener.setContinuousMode(enabled)
@@ -226,7 +273,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             refreshPermissions()
             if (_permissions.value.hasMicPermission) {
                 VoiceForegroundService.start(appContext)
-                if (listenerState.value == ListenerState.IDLE) {
+                if (listenerState.value == ListenerState.IDLE && !ttsManager.isSpeaking.value) {
                     voiceListener.startListening()
                 }
             }
@@ -236,6 +283,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 voiceListener.stopListening()
             }
         }
+    }
+
+    fun setWakeWordEnabled(enabled: Boolean) {
+        preferences.setWakeWordEnabled(enabled)
+        if (enabled && !settings.value.continuousListenEnabled) {
+            setContinuousListening(true)
+        }
+    }
+
+    fun setPrivacyMaskSensitiveNotifications(enabled: Boolean) {
+        preferences.setPrivacyMaskSensitiveNotifications(enabled)
     }
 
     fun setLanguage(language: VoiceLanguage) {
@@ -259,6 +317,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ttsManager.setSpeechVolume(volume)
     }
 
+    fun setTtsVoiceName(voiceName: String?) {
+        preferences.setTtsVoiceName(voiceName)
+        ttsManager.setPreferredVoiceName(voiceName)
+    }
+
     fun setThemeMode(mode: AppThemeMode) {
         preferences.setThemeMode(mode)
     }
@@ -275,7 +338,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun testAiBrainConnection() {
-        _aiTestStatus.value = "Testing AI connection..."
+        _aiTestStatus.value = "AI कनेक्शन जाँच रहा हूँ (Testing)..."
         viewModelScope.launch {
             val (_, message) = llmClassifier.testConnection()
             _aiTestStatus.value = message
@@ -294,6 +357,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 argument = argument?.trim()?.takeIf { it.isNotEmpty() }
             )
         )
+    }
+
+    fun updateAlias(id: String, phrase: String, target: SafeAliasTarget, argument: String?) {
+        preferences.updateAlias(id, phrase, target, argument)
     }
 
     fun removeAlias(id: String) {
@@ -325,7 +392,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _permissionRequestNeeded.value = null
     }
 
-    fun processCommand(rawInput: String) {
+    fun clearMemory() {
+        conversationManager.clearMemory()
+        NotificationBridge.clearAllInMemory()
+        _logs.value = emptyList()
+        _lastParsedSummary.value = null
+        ttsManager.stop()
+    }
+
+    fun processCommand(rawInput: String, fromVoiceInput: Boolean = false) {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
 
@@ -339,6 +414,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     rawTranscript = trimmed,
                     preferredLanguageOverride = settings.value.language.fixedResponseLanguage,
                     privilegedMode = settings.value.privilegedBridgeMode,
+                    requireWakeWord = settings.value.wakeWordEnabled,
+                    fromVoiceInput = fromVoiceInput,
                     onAnnounce = { announcement, lang ->
                         if (settings.value.ttsEnabled && announcement.isNotBlank()) {
                             announced = true
@@ -350,10 +427,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
 
+                if (result.ignored) {
+                    return@launch
+                }
+
                 val trace = conversationManager.lastPipelineTrace.value
                 if (trace?.entities?.intentName == "StopListening") {
                     setContinuousListening(false)
                     voiceListener.stopListening()
+                }
+                if (trace?.entities?.intentName == "ClearMemory") {
+                    _logs.value = emptyList()
+                    NotificationBridge.clearAllInMemory()
                 }
 
                 val summary = if (trace != null) {

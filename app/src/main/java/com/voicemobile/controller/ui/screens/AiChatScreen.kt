@@ -32,10 +32,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilledIconButton
@@ -100,6 +102,8 @@ fun AiChatScreen(
     lastPipelineTrace: PipelineTrace?,
     logs: List<CommandLogEntry>,
     onToggleListening: () -> Unit,
+    onStopSpeaking: () -> Unit,
+    onClearMemory: () -> Unit,
     onSubmitTextCommand: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -123,11 +127,13 @@ fun AiChatScreen(
 
     val quickSamples = remember {
         listOf(
-            "Suraj bhai ko text kar do",
-            "WhatsApp kholo",
+            "WhatsApp खोलकर भाई को Hi भेज दो",
+            "Notifications padho",
+            "Aaj ki tarikh kya hai?",
+            "5 minute ka timer lagao",
+            "Subah 7 baje ka alarm lagao",
+            "Taj Mahal ka rasta dikhao",
             "Papa ko phone lagao",
-            "Mujhe weather batao",
-            "YouTube pe lofi music search karo",
             "बैटरी कितनी है?"
         )
     }
@@ -217,6 +223,22 @@ fun AiChatScreen(
                         label = detectedLanguage.name,
                         dotColor = jarvisColors.cyanGlow
                     )
+                    if (isSpeaking) {
+                        IconButton(onClick = onStopSpeaking, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.VolumeOff,
+                                contentDescription = "Interrupt speech",
+                                tint = StatusRed
+                            )
+                        }
+                    }
+                    IconButton(onClick = onClearMemory, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = "Clear conversation memory",
+                            tint = jarvisColors.electricAccent
+                        )
+                    }
                 }
 
                 LiveWaveformVisualizer(

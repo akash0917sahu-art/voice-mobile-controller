@@ -33,7 +33,14 @@ object ContactMatcher {
         "bhai" to listOf("bhai", "brother", "bhaiya", "bro", "भाई"),
         "भाई" to listOf("भाई", "bhai", "brother", "bhaiya"),
         "sister" to listOf("sister", "didi", "behen", "di", "दीदी", "बहन"),
-        "didi" to listOf("didi", "sister", "di", "दीदी")
+        "didi" to listOf("didi", "sister", "di", "behen", "दीदी", "बहन"),
+        "बहन" to listOf("बहन", "behen", "sister", "didi", "दीदी"),
+        "maa" to listOf("maa", "mummy", "mom", "mother", "माँ", "मम्मी"),
+        "माँ" to listOf("माँ", "maa", "mummy", "mom", "mother"),
+        "friend" to listOf("friend", "dost", "yaar", "दोस्त", "यार"),
+        "दोस्त" to listOf("दोस्त", "dost", "friend", "yaar"),
+        "chacha" to listOf("chacha", "uncle", "चाचा"),
+        "चाचा" to listOf("चाचा", "chacha", "uncle")
     )
 
     private val hindiToLatinNameHints: Map<String, String> = mapOf(

@@ -13,11 +13,18 @@ import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 
+data class TtsVoiceOption(
+    val name: String,
+    val label: String,
+    val localeTag: String
+)
+
 /**
- * Natural multilingual Text-to-Speech manager that selects high-quality voices
- * per [LanguageStyle], supports adjustable speed/volume, tracks queued utterances
- * so the microphone resumes only after ALL queued announcements finish, and prevents
- * consecutive duplicate speech.
+ * Natural multilingual Text-to-Speech manager supporting:
+ * - Auto-best offline voice selection or user-chosen voice ([setPreferredVoiceName])
+ * - Adjustable speed & volume
+ * - Safe interrupt via [stop] and TTS/mic pause coordination
+ * - Duplicate utterance guard
  */
 class TtsFeedbackManager(
     context: Context,
@@ -30,6 +37,7 @@ class TtsFeedbackManager(
     private var enabled = true
     private var speechRate = 1.0f
     private var speechVolume = 1.0f
+    private var preferredVoiceName: String? = null
     private var defaultEnglishLocale: Locale = Locale("en", "IN")
 
     private var lastSpokenText: String? = null
@@ -40,11 +48,15 @@ class TtsFeedbackManager(
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
+    private val _availableVoices = MutableStateFlow<List<TtsVoiceOption>>(emptyList())
+    val availableVoices: StateFlow<List<TtsVoiceOption>> = _availableVoices.asStateFlow()
+
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             isReady = true
             tts?.setPitch(1.0f)
             tts?.setSpeechRate(speechRate)
+            loadAvailableVoices()
             selectBestVoiceFor(Locale("hi", "IN"))
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
@@ -69,6 +81,33 @@ class TtsFeedbackManager(
                 }
             })
         }
+    }
+
+    private fun loadAvailableVoices() {
+        val voices = try {
+            tts?.voices
+        } catch (_: Exception) {
+            null
+        }.orEmpty()
+
+        val curated = voices
+            .filter { v ->
+                val lang = v.locale.language.lowercase(Locale.ROOT)
+                (lang == "hi" || lang == "en") && !v.isNetworkConnectionRequired
+            }
+            .sortedWith(compareBy<Voice> { it.locale.language }.thenByDescending { it.quality })
+            .distinctBy { it.name }
+            .take(18)
+            .map { v ->
+                val langTag = v.locale.toLanguageTag()
+                val shortId = v.name.substringAfterLast('#').substringAfterLast('-').take(12)
+                TtsVoiceOption(
+                    name = v.name,
+                    label = "${v.locale.displayLanguage} ($langTag) • $shortId",
+                    localeTag = langTag
+                )
+            }
+        _availableVoices.value = curated
     }
 
     private fun handleUtteranceFinished(utteranceId: String?) {
@@ -101,6 +140,13 @@ class TtsFeedbackManager(
         speechVolume = volume.coerceIn(0.2f, 1.0f)
     }
 
+    fun setPreferredVoiceName(voiceName: String?) {
+        preferredVoiceName = voiceName?.trim()?.takeIf { it.isNotEmpty() }
+        if (isReady && preferredVoiceName != null) {
+            selectBestVoiceFor(defaultEnglishLocale)
+        }
+    }
+
     fun setLanguage(language: VoiceLanguage) {
         if (language == VoiceLanguage.ENGLISH_US) {
             defaultEnglishLocale = Locale.US
@@ -121,7 +167,7 @@ class TtsFeedbackManager(
         if (!enabled || !isReady || clean.isEmpty()) return
 
         val now = System.currentTimeMillis()
-        if (!queueAdd && clean == lastSpokenText && (now - lastSpokenAtMillis) < 2500L) {
+        if (!queueAdd && clean == lastSpokenText && (now - lastSpokenAtMillis) < 2200L) {
             return
         }
         lastSpokenText = clean
@@ -149,9 +195,13 @@ class TtsFeedbackManager(
     }
 
     fun stop() {
+        val wasSpeaking = _isSpeaking.value
         pendingUtteranceIds.clear()
         tts?.stop()
         _isSpeaking.value = false
+        if (wasSpeaking) {
+            onSpeechDone()
+        }
     }
 
     fun shutdown() {
@@ -172,6 +222,15 @@ class TtsFeedbackManager(
         }
 
         if (!voices.isNullOrEmpty()) {
+            val chosenName = preferredVoiceName
+            if (chosenName != null) {
+                val explicit = voices.firstOrNull { it.name == chosenName }
+                if (explicit != null && explicit.locale.language.equals(locale.language, ignoreCase = true)) {
+                    engine.voice = explicit
+                    return
+                }
+            }
+
             val matching = voices.filter { v ->
                 v.locale.language.equals(locale.language, ignoreCase = true) &&
                     (locale.country.isEmpty() || v.locale.country.equals(locale.country, ignoreCase = true)) &&

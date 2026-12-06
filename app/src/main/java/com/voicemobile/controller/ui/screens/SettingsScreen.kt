@@ -17,9 +17,13 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -35,6 +39,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +61,7 @@ import com.voicemobile.controller.ui.components.GlassCard
 import com.voicemobile.controller.ui.theme.JarvisIndigo
 import com.voicemobile.controller.ui.theme.JarvisTheme
 import com.voicemobile.controller.ui.theme.StatusRed
+import com.voicemobile.controller.voice.TtsVoiceOption
 import com.voicemobile.controller.voice.VoiceLanguage
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -64,6 +70,7 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     settings: UserSettings,
     aliases: List<CommandAlias>,
+    availableTtsVoices: List<TtsVoiceOption>,
     aiTestStatus: String?,
     bridgeStatusMessage: String?,
     isRootBinaryPresent: Boolean,
@@ -73,14 +80,20 @@ fun SettingsScreen(
     onTtsToggle: (Boolean) -> Unit,
     onTtsRateChange: (Float) -> Unit,
     onTtsVolumeChange: (Float) -> Unit,
+    onTtsVoiceSelected: (String?) -> Unit,
     onContinuousToggle: (Boolean) -> Unit,
+    onWakeWordToggle: (Boolean) -> Unit,
+    onPrivacyMaskNotifToggle: (Boolean) -> Unit,
     onSaveAiBrain: (Boolean, AiProvider, String, String, String) -> Unit,
     onTestAiBrain: () -> Unit,
     onAddAlias: (String, SafeAliasTarget, String?) -> Unit,
+    onUpdateAlias: (String, String, SafeAliasTarget, String?) -> Unit,
     onRemoveAlias: (String) -> Unit,
+    onClearMemory: () -> Unit,
     onBridgeModeSelected: (PrivilegedBridgeMode) -> Unit,
     onTestBridge: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenNotificationAccessSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -95,6 +108,12 @@ fun SettingsScreen(
     var aliasArgDraft by rememberSaveable { mutableStateOf("") }
     var selectedAliasTarget by remember { mutableStateOf(SafeAliasTarget.NAVIGATE_HOME) }
     var showTargetMenu by remember { mutableStateOf(false) }
+    var showVoiceMenu by remember { mutableStateOf(false) }
+    var editingAlias by remember { mutableStateOf<CommandAlias?>(null) }
+    var editPhraseDraft by remember { mutableStateOf("") }
+    var editTargetDraft by remember { mutableStateOf(SafeAliasTarget.NAVIGATE_HOME) }
+    var editArgDraft by remember { mutableStateOf("") }
+    var showEditTargetMenu by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -274,6 +293,49 @@ fun SettingsScreen(
                         )
                     }
 
+                    // Voice Selection Picker
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Voice Selection", style = MaterialTheme.typography.bodyMedium)
+                            val activeVoiceLabel = availableTtsVoices.firstOrNull {
+                                it.name == settings.ttsVoiceName
+                            }?.label ?: "Auto Best (Hindi/English)"
+                            Text(
+                                text = activeVoiceLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = jarvisColors.cyanGlow
+                            )
+                        }
+                        OutlinedButton(onClick = { showVoiceMenu = true }) {
+                            Text("Choose")
+                        }
+                        DropdownMenu(
+                            expanded = showVoiceMenu,
+                            onDismissRequest = { showVoiceMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Auto Best (Recommended)") },
+                                onClick = {
+                                    onTtsVoiceSelected(null)
+                                    showVoiceMenu = false
+                                }
+                            )
+                            availableTtsVoices.forEach { voice ->
+                                DropdownMenuItem(
+                                    text = { Text(voice.label) },
+                                    onClick = {
+                                        onTtsVoiceSelected(voice.name)
+                                        showVoiceMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
                     HorizontalDivider(color = jarvisColors.glassBorder)
 
                     Row(
@@ -297,6 +359,25 @@ fun SettingsScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Wake Word (\"JARVIS\") Gate", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "When ON, hands-free voice only triggers after hearing \"JARVIS\"",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.wakeWordEnabled,
+                            onCheckedChange = onWakeWordToggle
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
@@ -304,6 +385,12 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Accessibility")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenNotificationAccessSettings,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Notifications")
                         }
                         OutlinedButton(
                             onClick = onOpenBatterySettings,
@@ -546,6 +633,19 @@ fun SettingsScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                IconButton(
+                                    onClick = {
+                                        editingAlias = alias
+                                        editPhraseDraft = alias.phrase
+                                        editTargetDraft = alias.target
+                                        editArgDraft = alias.argument.orEmpty()
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Edit alias"
+                                    )
+                                }
                                 IconButton(onClick = { onRemoveAlias(alias.id) }) {
                                     Icon(
                                         imageVector = Icons.Rounded.Delete,
@@ -554,6 +654,53 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Smart Memory & Notification Privacy Card
+        item {
+            GlassCard(glowAccent = jarvisColors.cyanGlow) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.PrivacyTip,
+                            contentDescription = null,
+                            tint = jarvisColors.cyanGlow
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Memory & Privacy Controls",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Hide Sensitive / OTP Notifications", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Automatically masks OTPs, banking alerts, and PINs when summarizing notifications",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.privacyMaskSensitiveNotifications,
+                            onCheckedChange = onPrivacyMaskNotifToggle
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onClearMemory,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.DeleteSweep, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Clear Conversation Memory & Activity Logs")
                     }
                 }
             }
@@ -619,6 +766,70 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    editingAlias?.let { targetAlias ->
+        AlertDialog(
+            onDismissRequest = { editingAlias = null },
+            title = { Text("Edit Custom Command") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editPhraseDraft,
+                        onValueChange = { editPhraseDraft = it },
+                        singleLine = true,
+                        label = { Text("Custom Phrase") }
+                    )
+                    OutlinedButton(onClick = { showEditTargetMenu = true }) {
+                        Text(editTargetDraft.displayLabel)
+                    }
+                    DropdownMenu(
+                        expanded = showEditTargetMenu,
+                        onDismissRequest = { showEditTargetMenu = false }
+                    ) {
+                        SafeAliasTarget.entries.forEach { target ->
+                            DropdownMenuItem(
+                                text = { Text(target.displayLabel) },
+                                onClick = {
+                                    editTargetDraft = target
+                                    showEditTargetMenu = false
+                                }
+                            )
+                        }
+                    }
+                    if (editTargetDraft.requiresArgument) {
+                        OutlinedTextField(
+                            value = editArgDraft,
+                            onValueChange = { editArgDraft = it },
+                            singleLine = true,
+                            label = { Text("App Name") }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateAlias(
+                            targetAlias.id,
+                            editPhraseDraft,
+                            editTargetDraft,
+                            editArgDraft.takeIf { editTargetDraft.requiresArgument }
+                        )
+                        editingAlias = null
+                    },
+                    enabled = editPhraseDraft.isNotBlank() &&
+                        (!editTargetDraft.requiresArgument || editArgDraft.isNotBlank())
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingAlias = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

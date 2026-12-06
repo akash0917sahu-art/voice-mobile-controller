@@ -1,14 +1,17 @@
 package com.voicemobile.controller.domain.parser
 
+import com.voicemobile.controller.domain.model.BrightnessAction
 import com.voicemobile.controller.domain.model.CommandAlias
 import com.voicemobile.controller.domain.model.ConversationState
 import com.voicemobile.controller.domain.model.ExtractedEntities
+import com.voicemobile.controller.domain.model.MediaAction
 import com.voicemobile.controller.domain.model.NavigationTarget
 import com.voicemobile.controller.domain.model.SafeAliasTarget
 import com.voicemobile.controller.domain.model.ScrollDirection
 import com.voicemobile.controller.domain.model.SettingsSection
 import com.voicemobile.controller.domain.model.VoiceCommand
 import com.voicemobile.controller.domain.model.VolumeAction
+import java.util.Calendar
 import java.util.Locale
 
 data class SemanticParseResult(
@@ -19,17 +22,55 @@ data class SemanticParseResult(
 /**
  * Local Semantic NLU engine that extracts intent and entities across English,
  * Hindi, Hinglish, Romanized Hindi, and casual everyday phrasing, correcting
- * STT mispronunciations and checking learned user aliases.
+ * STT mispronunciations, checking learned aliases, and splitting multi-action commands.
  */
 object SemanticIntentAnalyzer {
 
     private val placeholderBodies = setOf(
-        "kuch", "something", "anything", "msg", "message", "text", "ek message", "a message"
+        "kuch", "something", "anything", "msg", "message", "text", "ek message", "a message",
+        "कुछ", "एक मैसेज", "मैसेज"
     )
 
     private val recipientPronouns = setOf(
-        "unhe", "unko", "use", "usko", "him", "her", "them", "that contact", "same person"
+        "unhe", "unko", "use", "usko", "him", "her", "them", "that contact", "same person",
+        "उन्हें", "उनको", "उसे", "उसको"
     )
+
+    fun analyzeCompound(
+        rawInput: String,
+        conversationState: ConversationState = ConversationState.Idle,
+        lastContactName: String? = null,
+        aliases: List<CommandAlias> = emptyList()
+    ): List<SemanticParseResult> {
+        if (conversationState !is ConversationState.Idle) {
+            return listOf(analyze(rawInput, conversationState, lastContactName, aliases))
+        }
+        val single = analyze(rawInput, conversationState, lastContactName, aliases)
+        // If input is WhatsApp / Search / TypeText with a body or explicit query, don't split the body
+        if (single.command is VoiceCommand.TypeText || single.command is VoiceCommand.SendWhatsAppMessage) {
+            return listOf(single)
+        }
+
+        val wakeStripped = TextNormalizer.stripWakeWord(rawInput)
+        val splitRegex = Regex(
+            pattern = """\s+(?:and\s+then|aur\s+phir|aur\s+fir|और\s+फिर|then|phir|aur|and|और)\s+""",
+            option = RegexOption.IGNORE_CASE
+        )
+        val parts = wakeStripped.split(splitRegex).map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.size < 2) {
+            return listOf(single)
+        }
+
+        val parsedParts = parts.map { part ->
+            analyze(part, ConversationState.Idle, lastContactName, aliases)
+        }
+        val validCommands = parsedParts.all {
+            it.command !is VoiceCommand.Unknown &&
+                it.command !is VoiceCommand.ChatReply &&
+                it.command !is VoiceCommand.WakeOnly
+        }
+        return if (validCommands) parsedParts else listOf(single)
+    }
 
     fun analyze(
         rawInput: String,
@@ -37,6 +78,14 @@ object SemanticIntentAnalyzer {
         lastContactName: String? = null,
         aliases: List<CommandAlias> = emptyList()
     ): SemanticParseResult {
+        if (TextNormalizer.isPureWakeWord(rawInput)) {
+            val cmd = VoiceCommand.WakeOnly
+            return SemanticParseResult(
+                cmd,
+                buildEntities(cmd, conversationState::class.simpleName ?: "Idle", "Wake Word Engine")
+            )
+        }
+
         val wakeStripped = TextNormalizer.stripWakeWord(rawInput)
         val correctedRaw = TextNormalizer.correctPhonetics(wakeStripped)
         val norm = TextNormalizer.normalizeForNlu(rawInput)
@@ -80,8 +129,14 @@ object SemanticIntentAnalyzer {
             }
         }
 
-        // 1b. Voice Command Learning ("Jab main bolun batti jala to torch on karo") before strict parser
+        // 1b. Voice Command Learning ("Jab main bolun batti jala to torch on karo")
         parseVoiceLearnAlias(correctedRaw, norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+
+        // 1c. Clear conversation memory ("Memory clear karo", "Forget previous context")
+        if (isClearMemoryQuery(norm)) {
+            val cmd = VoiceCommand.ClearMemory
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
@@ -101,48 +156,91 @@ object SemanticIntentAnalyzer {
             )
         }
 
-        // 3. Conversational Capabilities / Help ("Tum kya kar sakte ho?", "What can you do?")
+        // 3. Capabilities / Help
         if (isCapabilitiesQuestion(norm)) {
             val cmd = VoiceCommand.Help
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
-        // 4. Battery status ("Battery kitni hai?", "Phone me kitni battery bachi hai?")
+        // 4. Read Notifications ("Notifications padho", "WhatsApp messages batao")
+        parseReadNotifications(norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+
+        // 5. Today's Date ("Aaj ki tarikh kya hai?", "What is today's date?")
+        if (isDateQuery(norm)) {
+            val cmd = VoiceCommand.GetDate
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+
+        // 6. Alarms, Timers & Reminders
+        parseSetAlarm(correctedRaw, norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+        parseSetTimer(correctedRaw, norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+        parseSetReminder(correctedRaw, norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+
+        // 7. Battery status
         if (isBatteryQuery(norm)) {
             val cmd = VoiceCommand.GetBatteryStatus
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
-        // 5. Open Contacts ("Contacts kholo", "Phonebook dikhao")
+        // 8. Brightness Control
+        parseBrightness(norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+
+        // 9. Music / Media Playback Control
+        parseMediaControl(norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+
+        // 10. Maps Navigation ("Taj Mahal ka rasta dikhao", "Navigate to airport")
+        parseNavigateMaps(correctedRaw, norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+
+        // 11. Open Contacts
         if (isOpenContactsQuery(norm)) {
             val cmd = VoiceCommand.OpenContacts
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
-        // 6. Search inside apps ("YouTube pe lofi search karo", "Search shoes on Amazon")
+        // 12. Search inside apps & Internet Search
         parseSearchInApp(correctedRaw, norm)?.let { cmd ->
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
-        // 7. Close app ("YouTube band karo", "Close this app")
+        // 13. Close app
         parseCloseApp(norm)?.let { cmd ->
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
-        // 8. Flexible WhatsApp / Messaging Intent ("WhatsApp par Suraj bhai ko message bhejo",
-        //    "Message bhejo Suraj ko", "Message bhejo", "Mere bhai ko WhatsApp pe kuch bhejna hai")
+        // 14. Flexible WhatsApp / Messaging Intent
         parseFlexibleWhatsApp(correctedRaw, norm, lastContactName)?.let { cmd ->
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
-        // 9. Flexible Calling Intent ("Unhe call karo", "Bhai ko phone lagana hai")
+        // 15. Flexible Calling Intent
         parseFlexibleCall(norm, lastContactName)?.let { cmd ->
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
-        // 10. Casual Open App / Navigation / Volume / Torch / Weather / Time
+        // 16. Casual Open App / Navigation / Volume / Torch / Weather / Time
         parseFlexibleMisc(norm)?.let { cmd ->
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+
+        // 17. Lightweight offline small talk only when Idle
+        if (conversationState is ConversationState.Idle) {
+            parseOfflineSmallTalk(norm)?.let { cmd ->
+                return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Offline Conversation"))
+            }
         }
 
         return SemanticParseResult(
@@ -223,6 +321,84 @@ object SemanticIntentAnalyzer {
         VoiceCommand.GetTime -> ExtractedEntities(
             intentName = "GetTime",
             action = "get_time",
+            previousContext = previousContext,
+            source = source
+        )
+        VoiceCommand.GetDate -> ExtractedEntities(
+            intentName = "GetDate",
+            action = "get_date",
+            previousContext = previousContext,
+            source = source
+        )
+        is VoiceCommand.SetAlarm -> ExtractedEntities(
+            intentName = "SetAlarm",
+            action = "set_alarm",
+            application = "Clock",
+            parameters = mapOf(
+                "time" to String.format(Locale.US, "%02d:%02d", command.hour24, command.minute)
+            ),
+            previousContext = previousContext,
+            source = source
+        )
+        is VoiceCommand.SetTimer -> ExtractedEntities(
+            intentName = "SetTimer",
+            action = "set_timer",
+            application = "Clock",
+            parameters = mapOf("seconds" to command.durationSeconds.toString()),
+            previousContext = previousContext,
+            source = source
+        )
+        is VoiceCommand.SetReminder -> ExtractedEntities(
+            intentName = "SetReminder",
+            action = "set_reminder",
+            messageContent = command.title,
+            previousContext = previousContext,
+            source = source
+        )
+        is VoiceCommand.Brightness -> ExtractedEntities(
+            intentName = "Brightness",
+            action = "brightness_${command.action.name.lowercase(Locale.ROOT)}",
+            parameters = command.levelPercent?.let { mapOf("percent" to it.toString()) } ?: emptyMap(),
+            previousContext = previousContext,
+            source = source
+        )
+        is VoiceCommand.MediaControl -> ExtractedEntities(
+            intentName = "MediaControl",
+            action = "media_${command.action.name.lowercase(Locale.ROOT)}",
+            previousContext = previousContext,
+            source = source
+        )
+        is VoiceCommand.NavigateMaps -> ExtractedEntities(
+            intentName = "NavigateMaps",
+            action = "navigate_maps",
+            application = "Maps",
+            searchQuery = command.destination,
+            previousContext = previousContext,
+            source = source
+        )
+        is VoiceCommand.ReadNotifications -> ExtractedEntities(
+            intentName = "ReadNotifications",
+            action = "read_notifications",
+            application = command.filterApp,
+            previousContext = previousContext,
+            source = source
+        )
+        VoiceCommand.ClearMemory -> ExtractedEntities(
+            intentName = "ClearMemory",
+            action = "clear_memory",
+            previousContext = previousContext,
+            source = source
+        )
+        VoiceCommand.WakeOnly -> ExtractedEntities(
+            intentName = "WakeOnly",
+            action = "wake_word",
+            previousContext = previousContext,
+            source = source
+        )
+        is VoiceCommand.ChatReply -> ExtractedEntities(
+            intentName = "ChatReply",
+            action = "chat_reply",
+            messageContent = command.message,
             previousContext = previousContext,
             source = source
         )
@@ -350,11 +526,22 @@ object SemanticIntentAnalyzer {
         }
         options.forEachIndexed { idx, entry ->
             val lowerName = entry.displayName.lowercase(Locale.ROOT)
-            if (norm == lowerName || lowerName.contains(norm) && norm.length >= 3) {
+            if (norm == lowerName || (lowerName.contains(norm) && norm.length >= 3)) {
                 return VoiceCommand.SelectOption(idx, entry.displayName)
             }
         }
         return null
+    }
+
+    private fun isClearMemoryQuery(norm: String): Boolean {
+        return norm.contains("clear memory") ||
+            norm.contains("memory clear") ||
+            norm.contains("reset memory") ||
+            norm.contains("forget conversation") ||
+            norm.contains("purani baatein bhool") ||
+            norm.contains("memory saaf") ||
+            norm.contains("मेमोरी क्लियर") ||
+            norm.contains("मेमोरी साफ")
     }
 
     private fun isCapabilitiesQuestion(norm: String): Boolean {
@@ -367,6 +554,100 @@ object SemanticIntentAnalyzer {
             norm.contains("क्या कर सकते")
     }
 
+    private fun parseReadNotifications(norm: String): VoiceCommand.ReadNotifications? {
+        val hasNotifWord = norm.contains("notification") || norm.contains("notifications") ||
+            norm.contains("नोटिफिकेशन") || norm.contains("सूचना") || norm.contains("suchna")
+        val hasAskVerb = norm.contains("read") || norm.contains("padho") || norm.contains("pado") ||
+            norm.contains("sunao") || norm.contains("batao") || norm.contains("dikhao") ||
+            norm.contains("check") || norm.contains("summary") || norm.contains("पढ़ो") ||
+            norm.contains("बताओ") || norm.contains("सुनाओ") || norm.contains("दिखाओ") ||
+            norm.contains("जरूरी") || norm.contains("zaroori") || norm.contains("aaya")
+        if (!hasNotifWord || !hasAskVerb) return null
+
+        val filter = when {
+            norm.contains("whatsapp") || norm.contains("व्हाट्सएप") -> "WhatsApp"
+            else -> null
+        }
+        return VoiceCommand.ReadNotifications(filter)
+    }
+
+    private fun isDateQuery(norm: String): Boolean {
+        val hasDateWord = norm.contains("tarikh") || norm.contains("tareekh") ||
+            norm.contains("date") || norm.contains("तारीख") || norm.contains("दिनांक") ||
+            norm.contains("aaj kaun sa din") || norm.contains("what day is") ||
+            norm.contains("aaj kya din")
+        if (!hasDateWord) return false
+        return norm.contains("kya") || norm.contains("what") || norm.contains("batao") ||
+            norm.contains("tell") || norm.contains("today") || norm.contains("aaj") ||
+            norm.contains("आज") || norm.contains("क्या") || norm.contains("बताओ") ||
+            norm == "date" || norm == "today's date"
+    }
+
+    private fun parseSetAlarm(raw: String, norm: String): VoiceCommand.SetAlarm? {
+        if (!norm.contains("alarm") && !norm.contains("अलार्म")) return null
+
+        val match = Regex("""(\d{1,2})(?::(\d{2})|\s+(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.|baje|बजे)?""")
+            .find(norm) ?: return null
+        val hourRaw = match.groupValues[1].toIntOrNull() ?: return null
+        val minuteRaw = (match.groupValues[2].ifEmpty { match.groupValues[3] }).toIntOrNull() ?: 0
+        if (hourRaw !in 0..23 || minuteRaw !in 0..59) return null
+
+        val suffix = match.groupValues[4].lowercase(Locale.ROOT)
+        val isPmHint = suffix.startsWith("p") ||
+            norm.contains("shaam") || norm.contains("sham") || norm.contains("raat") ||
+            norm.contains("rat") || norm.contains("afternoon") || norm.contains("evening") ||
+            norm.contains("night") || norm.contains("शाम") || norm.contains("रात")
+        val isAmHint = suffix.startsWith("a") ||
+            norm.contains("subah") || norm.contains("morning") || norm.contains("सुबह")
+
+        var hour24 = hourRaw
+        if (hourRaw in 1..12) {
+            if (isPmHint && hourRaw < 12) hour24 = hourRaw + 12
+            if (isAmHint && hourRaw == 12) hour24 = 0
+        }
+        return VoiceCommand.SetAlarm(hour24 = hour24.coerceIn(0, 23), minute = minuteRaw, label = "JARVIS Alarm")
+    }
+
+    private fun parseSetTimer(raw: String, norm: String): VoiceCommand.SetTimer? {
+        if (!norm.contains("timer") && !norm.contains("टाइमर")) return null
+        val m = Regex("""(\d+)\s*(hour|hours|hr|hrs|ghanta|ghante|घंटा|घंटे|minute|minutes|min|mins|मिनट|second|seconds|sec|secs|सेकंड)""")
+            .find(norm)
+        val value = m?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        val unit = m.groupValues[2].lowercase(Locale.ROOT)
+        val seconds = when {
+            unit.startsWith("h") || unit.startsWith("g") || unit.contains("घंट") -> value * 3600
+            unit.startsWith("m") || unit.contains("मिन") -> value * 60
+            else -> value
+        }.coerceIn(1, 86_400)
+        return VoiceCommand.SetTimer(durationSeconds = seconds, label = "JARVIS Timer")
+    }
+
+    private fun parseSetReminder(raw: String, norm: String): VoiceCommand.SetReminder? {
+        val hasReminder = norm.contains("reminder") || norm.contains("remind") ||
+            norm.contains("रिमाइंडर") || norm.contains("याद दिला") || norm.contains("yaad dila")
+        if (!hasReminder) return null
+
+        var title = raw
+            .replace(Regex("""\b(?:jarvis|please|set\s+(?:a\s+)?reminder(?:\s+for|\s+to)?|remind\s+me(?:\s+to)?|reminder\s+(?:lagao|set\s+karo|rakh\s+do)|ka\s+reminder(?:\s+lagao|\s+set\s+karo)?|रिमाइंडर(?:\s+लगाओ|\s+सेट\s+करो)?)\b""", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trimEnd('.', '।')
+
+        if (title.isBlank()) title = "Voice Reminder"
+
+        // Optional simple delay ("10 minute baad", "in 15 minutes")
+        var triggerMillis: Long? = null
+        Regex("""(\d+)\s*(minute|minutes|min|मिनट|hour|hours|hr|घंटे)""").find(norm)?.let { m ->
+            val n = m.groupValues[1].toLongOrNull() ?: 0L
+            if (n > 0) {
+                val multiplier = if (m.groupValues[2].startsWith("h") || m.groupValues[2].contains("घंट")) 3_600_000L else 60_000L
+                val cal = Calendar.getInstance()
+                triggerMillis = cal.timeInMillis + n * multiplier
+            }
+        }
+        return VoiceCommand.SetReminder(title = title, triggerTimeMillis = triggerMillis)
+    }
+
     private fun isBatteryQuery(norm: String): Boolean {
         val hasBattery = norm.contains("battery") || norm.contains("charge") || norm.contains("बैटरी")
         if (!hasBattery) return false
@@ -374,6 +655,89 @@ object SemanticIntentAnalyzer {
             norm.contains("level") || norm.contains("status") || norm.contains("bachi") ||
             norm.contains("batao") || norm.contains("check") || norm.contains("left") ||
             norm.contains("how much") || norm.contains("कितनी") || norm == "battery"
+    }
+
+    private fun parseBrightness(norm: String): VoiceCommand.Brightness? {
+        val hasBrightness = norm.contains("brightness") || norm.contains("chamak") ||
+            norm.contains("roshni") || norm.contains("चमक") || norm.contains("ब्राइटनेस")
+        if (!hasBrightness) return null
+
+        Regex("""(\d{1,3})\s*%?""").find(norm)?.let { m ->
+            val pct = m.groupValues[1].toIntOrNull()
+            if (pct != null && pct in 0..100) {
+                return VoiceCommand.Brightness(BrightnessAction.SET, pct)
+            }
+        }
+        return when {
+            norm.contains("auto") || norm.contains("ऑटो") ->
+                VoiceCommand.Brightness(BrightnessAction.AUTO)
+            norm.contains("full") || norm.contains("max") || norm.contains("100") ->
+                VoiceCommand.Brightness(BrightnessAction.SET, 100)
+            norm.contains("min") || norm.contains("zero") ->
+                VoiceCommand.Brightness(BrightnessAction.SET, 10)
+            norm.contains("up") || norm.contains("increase") || norm.contains("badha") ||
+                norm.contains("zyada") || norm.contains("jyada") || norm.contains("tez") ||
+                norm.contains("बढ़ा") || norm.contains("ज्यादा") ->
+                VoiceCommand.Brightness(BrightnessAction.UP)
+            norm.contains("down") || norm.contains("decrease") || norm.contains("kam") ||
+                norm.contains("low") || norm.contains("कम") || norm.contains("घटा") ->
+                VoiceCommand.Brightness(BrightnessAction.DOWN)
+            else -> null
+        }
+    }
+
+    private fun parseMediaControl(norm: String): VoiceCommand.MediaControl? {
+        val hasMedia = norm.contains("music") || norm.contains("song") || norm.contains("gaana") ||
+            norm.contains("gana") || norm.contains("audio") || norm.contains("gaane") ||
+            norm.contains("म्यूजिक") || norm.contains("गाना") || norm.contains("संगीत")
+        if (!hasMedia) {
+            if (norm in setOf("next track", "previous track", "pause playback", "resume music")) {
+                return when {
+                    norm.contains("next") -> VoiceCommand.MediaControl(MediaAction.NEXT)
+                    norm.contains("prev") -> VoiceCommand.MediaControl(MediaAction.PREVIOUS)
+                    norm.contains("pause") -> VoiceCommand.MediaControl(MediaAction.PAUSE)
+                    else -> VoiceCommand.MediaControl(MediaAction.PLAY)
+                }
+            }
+            return null
+        }
+        return when {
+            norm.contains("next") || norm.contains("agla") || norm.contains("अगला") ->
+                VoiceCommand.MediaControl(MediaAction.NEXT)
+            norm.contains("prev") || norm.contains("pichla") || norm.contains("पिछला") ->
+                VoiceCommand.MediaControl(MediaAction.PREVIOUS)
+            norm.contains("pause") || norm.contains("roko") || norm.contains("rok") || norm.contains("रोको") ->
+                VoiceCommand.MediaControl(MediaAction.PAUSE)
+            norm.contains("stop") || norm.contains("band") || norm.contains("बंद") ->
+                VoiceCommand.MediaControl(MediaAction.STOP)
+            norm.contains("play") || norm.contains("chala") || norm.contains("resume") ||
+                norm.contains("baja") || norm.contains("चला") || norm.contains("बजा") ->
+                VoiceCommand.MediaControl(MediaAction.PLAY)
+            else -> VoiceCommand.MediaControl(MediaAction.PLAY_PAUSE)
+        }
+    }
+
+    private fun parseNavigateMaps(raw: String, norm: String): VoiceCommand.NavigateMaps? {
+        val hasNav = norm.contains("navigate") || norm.contains("directions") ||
+            norm.contains("rasta") || norm.contains("route") || norm.contains("google maps") ||
+            norm.contains("रास्ता") || norm.contains("नेविगेट") || norm.contains("नेविगेशन")
+        if (!hasNav) return null
+
+        val patterns = listOf(
+            Regex("""^(?:navigate|directions|route)\s+(?:to|for)?\s*(.+)$""", RegexOption.IGNORE_CASE),
+            Regex("""^(.+?)\s+(?:ka|ke|ki|का|के)\s+(?:rasta|रास्ता|route|navigation|directions)\s*(?:dikhao|batao|chalu\s+karo|दिखाओ|बताओ)?$""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:google\s+maps?\s+(?:pe|par|on)?\s*)(.+?)\s+(?:le\s+chalo|navigate|dikhao|search\s+karo)?$""", RegexOption.IGNORE_CASE)
+        )
+        for (p in patterns) {
+            p.find(raw)?.let { m ->
+                val dest = m.groupValues[1]
+                    .replace(Regex("""\b(?:google\s+maps|maps|par|pe|dikhao|batao|rasta|navigation|chalu|karo)\b""", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                    .trimEnd('.', '।')
+                if (dest.isNotBlank()) return VoiceCommand.NavigateMaps(dest)
+            }
+        }
+        return null
     }
 
     private fun isOpenContactsQuery(norm: String): Boolean {
@@ -388,7 +752,6 @@ object SemanticIntentAnalyzer {
             norm.contains("find") || norm.contains("खोजो") || norm.contains("सर्च")
         if (!hasSearch) return null
 
-        // "YouTube pe lofi music search karo" / "Amazon par shoes dhundo"
         Regex(
             """^(.+?)\s+(?:pe|par|me|mein|on|in|पर|में)\s+(.+?)\s+(?:search|dhundo|dhundho|find|सर्च|खोजो)(?:\s+(?:karo|kar|करो))?$""",
             RegexOption.IGNORE_CASE
@@ -398,7 +761,6 @@ object SemanticIntentAnalyzer {
             if (q.isNotEmpty()) return VoiceCommand.SearchInApp(app, q)
         }
 
-        // "Search shoes on Amazon" / "Search inside YouTube for lofi music"
         Regex(
             """^(?:search|find)\s+(?:inside|in|on)?\s*(.+?)\s+(?:for)\s+(.+)$""",
             RegexOption.IGNORE_CASE
@@ -413,7 +775,6 @@ object SemanticIntentAnalyzer {
             return VoiceCommand.SearchInApp(m.groupValues[2].trim(), m.groupValues[1].trim())
         }
 
-        // "Search for lofi music" / "lofi music search karo"
         Regex("""^(?:search|find)(?:\s+for)?\s+(.+)$""", RegexOption.IGNORE_CASE).find(raw)?.let { m ->
             val q = m.groupValues[1].trim()
             if (q.isNotEmpty() && !q.equals("bar", ignoreCase = true)) {
@@ -456,17 +817,17 @@ object SemanticIntentAnalyzer {
     ): VoiceCommand.SendWhatsAppMessage? {
         val hasWhatsApp = norm.contains("whatsapp") || norm.contains("व्हाट्सएप")
         val hasMsgWord = norm.contains("message") || norm.contains("msg") ||
-            norm.contains("text") || norm.contains("bhej") || norm.contains("मैसेज") || norm.contains("संदेश")
+            norm.contains("text") || norm.contains("bhej") || norm.contains("मैसेज") ||
+            norm.contains("संदेश") || norm.contains("भेज")
         val hasSendVerb = norm.contains("bhej") || norm.contains("send") ||
             norm.contains("karo") || norm.contains("kar do") || norm.contains("kardo") ||
             norm.contains("karna") || norm.contains("bol do") || norm.contains("keh do") ||
-            norm.contains("text") || norm.contains("भेज") || norm.contains("करो")
+            norm.contains("text") || norm.contains("भेज") || norm.contains("करो") || norm.contains("करना")
 
         if (!hasWhatsApp && !(hasMsgWord && hasSendVerb)) return null
-        // Exclude pure "open whatsapp" / "whatsapp kholo"
-        if (norm in setOf("open whatsapp", "whatsapp kholo", "whatsapp open", "whatsapp")) return null
+        if (norm in setOf("open whatsapp", "whatsapp kholo", "whatsapp open", "whatsapp", "व्हाट्सएप खोलो")) return null
 
-        // Extract body after "saying" / "that" / "likho" / "bol do" / "keh do" / "ki" / ":"
+        // Extract body after explicit connectors
         var workingRaw = raw
         var extractedBody: String? = null
         val bodySplitters = listOf(
@@ -486,16 +847,22 @@ object SemanticIntentAnalyzer {
             }
         }
 
-        // Remove platform wrappers like "WhatsApp par", "on WhatsApp", "WhatsApp pe"
+        // Remove platform wrappers like "WhatsApp par", "WhatsApp kholkar", "WhatsApp खोलकर"
         val cleanedForRecipient = workingRaw
-            .replace(Regex("""\b(?:on|via|through|using)?\s*whatsapp\s*(?:par|pe|mein|me|message|msg)?\b""", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("""व्हाट्सएप\s*(?:पर|में|पे)?"""), " ")
+            .replace(
+                Regex(
+                    """\b(?:on|via|through|using)?\s*whatsapp\s*(?:khol\s*kar|kholkar|khol\s*ke|open\s+kar\s*ke|par|pe|mein|me|message|msg|खोलकर)?\b""",
+                    RegexOption.IGNORE_CASE
+                ),
+                " "
+            )
+            .replace(Regex("""व्हाट्सएप\s*(?:खोलकर|खोल\s*कर|पर|में|पे)?"""), " ")
+            .replace(Regex("""(?:खोलकर|kholkar)\s*"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
 
         var contact: String? = null
 
-        // Strip leading verb/filler phrases before checking "<recipient> ko" so "Message bhejo Suraj ko" works
         val verbPrefixStripped = cleanedForRecipient
             .replace(
                 Regex(
@@ -507,29 +874,26 @@ object SemanticIntentAnalyzer {
             .trim()
 
         // Hindi/Hinglish pattern: "<recipient> ko ..."
-        Regex("""^(?:mere\s+|meri\s+|mera\s+|my\s+)?(.+?)\s+(?:ko|को)(?:\s+(.*))?$""", RegexOption.IGNORE_CASE)
+        Regex("""^(?:mere\s+|meri\s+|mera\s+|my\s+|मेरे\s+)?(.+?)\s+(?:ko|को)(?:\s+(.*))?$""", RegexOption.IGNORE_CASE)
             .find(verbPrefixStripped)?.let { m ->
                 val cand = m.groupValues[1].trim()
-                if (cand.isNotEmpty() && cand.lowercase(Locale.ROOT) !in setOf("message", "msg", "text", "bhejo", "karo")) {
+                if (cand.isNotEmpty() && cand.lowercase(Locale.ROOT) !in setOf("message", "msg", "text", "bhejo", "karo", "मैसेज", "भेजो")) {
                     contact = cand
                 }
-                // Check inline trailing body after "bhejo <body...>" (e.g. "WhatsApp par Suraj ko bhejo hello")
                 val afterKo = m.groupValues.getOrNull(2)?.trim().orEmpty()
                 if (extractedBody.isNullOrBlank() && afterKo.isNotEmpty()) {
-                    val afterVerb = afterKo.replace(
-                        Regex(
-                            """^(?:pe\s+|par\s+|me\s+|mein\s+)?(?:(?:message|msg|text|kuch|something)\s+)?(?:bhejo|bhej\s+do|bhej\s+dena|send\s+karo|send|karo|kar\s+do|kardo|bhejna\s+hai)\s*""",
-                            RegexOption.IGNORE_CASE
-                        ),
-                        ""
-                    ).trim().trimEnd('.', '।')
+                    val verbStripRegex = Regex(
+                        """^(?:pe\s+|par\s+|me\s+|mein\s+|एक\s+)?(?:(?:message|msg|text|kuch|something|मैसेज|संदेश|कुछ)\s+)?(?:bhejo|bhej\s+do|bhej\s+dena|bhejna\s+hai|send\s+karo|send|karo|kar\s+do|kardo|karna\s+hai|भेजो|भेज\s+दो|करना\s+है)\s*|\s*(?:bhejo|bhej\s+do|bhej\s+dena|send\s+karo|send|karo|kar\s+do|kardo|भेजो|भेज\s+दो|कर\s+दो)$""",
+                        RegexOption.IGNORE_CASE
+                    )
+                    var afterVerb = afterKo.replace(verbStripRegex, "").trim()
+                    afterVerb = afterVerb.replace(verbStripRegex, "").trim().trimEnd('.', '।')
                     if (afterVerb.isNotEmpty() && afterVerb.lowercase(Locale.ROOT) !in placeholderBodies) {
                         extractedBody = afterVerb
                     }
                 }
             }
 
-        // English pattern: "... to <recipient>"
         if (contact.isNullOrBlank()) {
             Regex("""\b(?:to|for)\s+(?:my\s+)?(.+?)(?:\s+(?:on\s+whatsapp|via\s+whatsapp|saying|that))?$""", RegexOption.IGNORE_CASE)
                 .find(cleanedForRecipient)?.let { m ->
@@ -537,7 +901,6 @@ object SemanticIntentAnalyzer {
                 }
         }
 
-        // Direct "<verb> <recipient>" e.g., "text Suraj bhai"
         if (contact.isNullOrBlank()) {
             Regex("""^(?:text|message|msg|ping)\s+(?:my\s+)?(.+?)$""", RegexOption.IGNORE_CASE)
                 .find(cleanedForRecipient)?.let { m ->
@@ -551,8 +914,8 @@ object SemanticIntentAnalyzer {
         }
 
         val resolvedContact = contact
-            ?.replace(Regex("""^(?:my|mere|meri|mera)\s+""", RegexOption.IGNORE_CASE), "")
-            ?.replace(Regex("""^(?:dost|friend|mitr|yaar)\s+""", RegexOption.IGNORE_CASE), "")
+            ?.replace(Regex("""^(?:my|mere|meri|mera|मेरे|मेरी)\s+""", RegexOption.IGNORE_CASE), "")
+            ?.replace(Regex("""^(?:dost|friend|mitr|yaar|दोस्त)\s+""", RegexOption.IGNORE_CASE), "")
             ?.replace(Regex("""[\p{Punct}।]+$"""), "")
             ?.trim()
             ?.let { if (it.lowercase(Locale.ROOT) in recipientPronouns && !lastContactName.isNullOrBlank()) lastContactName else it }
@@ -670,7 +1033,6 @@ object SemanticIntentAnalyzer {
         ) {
             return VoiceCommand.Volume(VolumeAction.MUTE)
         }
-        // Casual "can you open <app>" / "<app> chala do" / "<app> khol do"
         Regex("""^(?:can\s+you\s+|could\s+you\s+)?(?:please\s+)?(?:open|launch|start)\s+(.+?)(?:\s+for\s+me)?$""")
             .find(norm)?.let { m ->
                 val app = m.groupValues[1].trim()
@@ -681,7 +1043,6 @@ object SemanticIntentAnalyzer {
             if (app.isNotEmpty()) return VoiceCommand.OpenApp(app)
         }
 
-        // Casual navigation
         if (norm.contains("piche jao") || norm.contains("go back") || norm.contains("ek step back")) {
             return VoiceCommand.Navigate(NavigationTarget.BACK)
         }
@@ -689,7 +1050,6 @@ object SemanticIntentAnalyzer {
             return VoiceCommand.Navigate(NavigationTarget.HOME)
         }
 
-        // Casual volume
         if (norm.contains("awaz") || norm.contains("volume")) {
             if (norm.contains("thoda") && (norm.contains("badha") || norm.contains("tez") || norm.contains("jyada"))) {
                 return VoiceCommand.Volume(VolumeAction.UP)
@@ -699,7 +1059,6 @@ object SemanticIntentAnalyzer {
             }
         }
 
-        // Casual torch
         if ((norm.contains("torch") || norm.contains("flashlight")) &&
             (norm.contains("jala") || norm.contains("chala") || norm.contains("on"))
         ) {
@@ -711,7 +1070,6 @@ object SemanticIntentAnalyzer {
             return VoiceCommand.Torch(false)
         }
 
-        // Casual scroll
         if (norm.contains("scroll") || norm.contains("neeche") || norm.contains("niche") || norm.contains("upar")) {
             if (norm.contains("neeche") || norm.contains("niche") || norm.contains("down")) {
                 return VoiceCommand.Scroll(ScrollDirection.DOWN)
@@ -722,5 +1080,19 @@ object SemanticIntentAnalyzer {
         }
 
         return null
+    }
+
+    private fun parseOfflineSmallTalk(norm: String): VoiceCommand.ChatReply? {
+        return when {
+            norm in setOf("hi", "hello", "hey", "namaste", "नमस्ते", "good morning", "good evening", "good afternoon") ->
+                VoiceCommand.ChatReply("Namaste Sir! Main JARVIS hoon, aapki kya madad kar sakta hoon?")
+            norm.contains("how are you") || norm.contains("kaise ho") || norm.contains("kya haal") || norm.contains("कैसे हो") ->
+                VoiceCommand.ChatReply("Main bilkul theek hoon Sir! Aapke phone aur voice commands ke liye taiyaar hoon.")
+            norm.contains("thank") || norm.contains("shukriya") || norm.contains("dhanyawad") || norm.contains("धन्यवाद") ->
+                VoiceCommand.ChatReply("Aapka swagat hai Sir!")
+            norm.contains("who are you") || norm.contains("tum kaun ho") || norm.contains("कौन हो") ->
+                VoiceCommand.ChatReply("Main JARVIS AI Voice Controller hoon — apps, calls, WhatsApp, notifications aur system settings ke liye aapka personal assistant.")
+            else -> null
+        }
     }
 }

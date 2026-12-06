@@ -34,7 +34,10 @@ data class UserSettings(
     val ttsEnabled: Boolean = true,
     val ttsSpeechRate: Float = 1.0f,
     val ttsVolume: Float = 1.0f,
+    val ttsVoiceName: String? = null,
     val continuousListenEnabled: Boolean = false,
+    val wakeWordEnabled: Boolean = false,
+    val privacyMaskSensitiveNotifications: Boolean = true,
     val privilegedBridgeMode: PrivilegedBridgeMode = PrivilegedBridgeMode.DISABLED,
     val aiBrainEnabled: Boolean = false,
     val aiProvider: AiProvider = AiProvider.GEMINI,
@@ -77,9 +80,29 @@ class AppPreferences(context: Context) : CommandAliasStore {
         _settings.value = _settings.value.copy(ttsVolume = clamped)
     }
 
+    fun setTtsVoiceName(voiceName: String?) {
+        val clean = voiceName?.trim()?.takeIf { it.isNotEmpty() }
+        if (clean == null) {
+            prefs.edit().remove(KEY_TTS_VOICE_NAME).apply()
+        } else {
+            prefs.edit().putString(KEY_TTS_VOICE_NAME, clean).apply()
+        }
+        _settings.value = _settings.value.copy(ttsVoiceName = clean)
+    }
+
     fun setContinuousListenEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_CONTINUOUS_LISTEN, enabled).apply()
         _settings.value = _settings.value.copy(continuousListenEnabled = enabled)
+    }
+
+    fun setWakeWordEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WAKE_WORD_ENABLED, enabled).apply()
+        _settings.value = _settings.value.copy(wakeWordEnabled = enabled)
+    }
+
+    fun setPrivacyMaskSensitiveNotifications(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PRIVACY_MASK_NOTIF, enabled).apply()
+        _settings.value = _settings.value.copy(privacyMaskSensitiveNotifications = enabled)
     }
 
     fun setThemeMode(mode: AppThemeMode) {
@@ -127,6 +150,28 @@ class AppPreferences(context: Context) : CommandAliasStore {
     override fun addAlias(alias: CommandAlias) {
         val updated = _aliases.value
             .filterNot { it.phrase.equals(alias.phrase, ignoreCase = true) } + alias
+        saveAliases(updated)
+    }
+
+    fun updateAlias(
+        id: String,
+        newPhrase: String,
+        newTarget: SafeAliasTarget,
+        newArgument: String?
+    ) {
+        val cleanPhrase = newPhrase.trim()
+        if (cleanPhrase.isEmpty()) return
+        val updated = _aliases.value.map { existing ->
+            if (existing.id == id) {
+                existing.copy(
+                    phrase = cleanPhrase,
+                    target = newTarget,
+                    argument = newArgument?.trim()?.takeIf { it.isNotEmpty() }
+                )
+            } else {
+                existing
+            }
+        }
         saveAliases(updated)
     }
 
@@ -206,7 +251,10 @@ class AppPreferences(context: Context) : CommandAliasStore {
             ttsEnabled = prefs.getBoolean(KEY_TTS_ENABLED, true),
             ttsSpeechRate = prefs.getFloat(KEY_TTS_RATE, 1.0f).coerceIn(0.75f, 1.5f),
             ttsVolume = prefs.getFloat(KEY_TTS_VOLUME, 1.0f).coerceIn(0.2f, 1.0f),
+            ttsVoiceName = prefs.getString(KEY_TTS_VOICE_NAME, null)?.takeIf { it.isNotBlank() },
             continuousListenEnabled = prefs.getBoolean(KEY_CONTINUOUS_LISTEN, false),
+            wakeWordEnabled = prefs.getBoolean(KEY_WAKE_WORD_ENABLED, false),
+            privacyMaskSensitiveNotifications = prefs.getBoolean(KEY_PRIVACY_MASK_NOTIF, true),
             privilegedBridgeMode = bridgeMode,
             aiBrainEnabled = prefs.getBoolean(KEY_AI_ENABLED, false),
             aiProvider = aiProvider,
@@ -225,7 +273,10 @@ class AppPreferences(context: Context) : CommandAliasStore {
         private const val KEY_TTS_ENABLED = "tts_enabled"
         private const val KEY_TTS_RATE = "tts_speech_rate"
         private const val KEY_TTS_VOLUME = "tts_volume"
+        private const val KEY_TTS_VOICE_NAME = "tts_voice_name"
         private const val KEY_CONTINUOUS_LISTEN = "continuous_listen"
+        private const val KEY_WAKE_WORD_ENABLED = "wake_word_enabled"
+        private const val KEY_PRIVACY_MASK_NOTIF = "privacy_mask_notifications"
         private const val KEY_PRIVILEGED_MODE = "privileged_bridge_mode"
         private const val KEY_AI_ENABLED = "ai_brain_enabled"
         private const val KEY_AI_PROVIDER = "ai_provider"

@@ -13,9 +13,15 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.AlarmClock
+import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.core.content.ContextCompat
+import com.voicemobile.controller.domain.model.BrightnessAction
+import com.voicemobile.controller.domain.model.MediaAction
 import com.voicemobile.controller.domain.model.NavigationTarget
 import com.voicemobile.controller.data.ContactResolver
 import com.voicemobile.controller.data.PrivilegedBridgeMode
@@ -29,7 +35,9 @@ import com.voicemobile.controller.domain.model.VolumeAction
 import com.voicemobile.controller.domain.parser.AppNameMatcher
 import com.voicemobile.controller.domain.parser.ContactEntry
 import com.voicemobile.controller.domain.parser.LaunchableAppInfo
+import com.voicemobile.controller.domain.parser.NotificationSummarizer
 import com.voicemobile.controller.service.AccessibilityBridge
+import com.voicemobile.controller.service.NotificationBridge
 import kotlinx.coroutines.delay
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
@@ -85,6 +93,33 @@ class DeviceActionExecutor(
 
     override fun isWhatsAppInstalled(): Boolean {
         return isPackageInstalled("com.whatsapp") || isPackageInstalled("com.whatsapp.w4b")
+    }
+
+    fun isYouTubeInstalled(): Boolean = isPackageInstalled("com.google.android.youtube")
+
+    fun isMapsInstalled(): Boolean = isPackageInstalled("com.google.android.apps.maps")
+
+    fun isChromeInstalled(): Boolean = isPackageInstalled("com.android.chrome")
+
+    fun isWriteSettingsGranted(): Boolean = Settings.System.canWrite(appContext)
+
+    fun isNotificationAccessEnabled(): Boolean =
+        NotificationBridge.isEnabledInSystemSettings(appContext)
+
+    override fun readNotifications(filterApp: String?, lang: LanguageStyle): ActionResult {
+        if (!isNotificationAccessEnabled()) {
+            val msg = when (lang) {
+                LanguageStyle.HINDI ->
+                    "नोटिफिकेशन पढ़ने के लिए कृपया Settings में 'JARVIS Notification Reader' की Notification Access अनुमति चालू करें।"
+                LanguageStyle.HINGLISH ->
+                    "Notifications पढ़ने के लिए Notification Access permission ऑन करें। Permission कार्ड से Enable दबाएँ।"
+                LanguageStyle.ENGLISH ->
+                    "Notification Access is not enabled yet. Please grant it from the Permissions card."
+            }
+            return ActionResult(false, msg, msg, lang, verifiedCompletion = false)
+        }
+        val items = NotificationBridge.recentNotifications.value
+        return NotificationSummarizer.summarize(items, filterApp, lang)
     }
 
     override fun openWhatsAppChat(phoneNumber: String, draftText: String?): ActionResult {
@@ -339,7 +374,10 @@ class DeviceActionExecutor(
             return tryStartSearchIntent(intent, "Play Store", query, lang)
         }
 
-        if (appLower.contains("chrome") || appLower.contains("google") || appLower.contains("browser")) {
+        if (appLower.contains("chrome") || appLower.contains("google") || appLower.contains("browser") ||
+            appLower.contains("internet") || appLower.contains("web") ||
+            appLower.contains("गूगल") || appLower.contains("इंटरनेट")
+        ) {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$encoded")).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -440,6 +478,13 @@ class DeviceActionExecutor(
             is VoiceCommand.Volume -> adjustVolume(command.action, lang)
             is VoiceCommand.Torch -> setTorch(command.enabled, lang)
             is VoiceCommand.OpenSettings -> openSettings(command.section, lang)
+            VoiceCommand.GetDate -> getDateStatus(lang)
+            is VoiceCommand.SetAlarm -> setAlarm(command.hour24, command.minute, command.label, lang)
+            is VoiceCommand.SetTimer -> setTimer(command.durationSeconds, command.label, lang)
+            is VoiceCommand.SetReminder -> setReminder(command.title, command.triggerTimeMillis, lang)
+            is VoiceCommand.Brightness -> adjustBrightness(command.action, command.levelPercent, lang)
+            is VoiceCommand.MediaControl -> controlMedia(command.action, lang)
+            is VoiceCommand.NavigateMaps -> navigateMaps(command.destination, lang)
             VoiceCommand.StopListening -> ActionResult(
                 success = true,
                 message = "Listening stopped",
@@ -756,6 +801,250 @@ class DeviceActionExecutor(
             ActionResult(true, "Opened $label settings", spoken, detectedLanguage = lang)
         } catch (e: Exception) {
             ActionResult(false, "Unable to open settings: ${e.message}", detectedLanguage = lang)
+        }
+    }
+
+    private fun getDateStatus(lang: LanguageStyle): ActionResult {
+        val locale = if (lang == LanguageStyle.HINDI || lang == LanguageStyle.HINGLISH) {
+            Locale("hi", "IN")
+        } else {
+            Locale.getDefault()
+        }
+        val formatted = SimpleDateFormat("EEEE, d MMMM yyyy", locale).format(Date())
+        val spoken = JarvisResponses.currentDate(formatted, lang)
+        return ActionResult(
+            success = true,
+            message = "Date: $formatted",
+            spokenFeedback = spoken,
+            detectedLanguage = lang,
+            verifiedCompletion = true
+        )
+    }
+
+    private fun setAlarm(hour24: Int, minute: Int, label: String?, lang: LanguageStyle): ActionResult {
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, hour24)
+            putExtra(AlarmClock.EXTRA_MINUTES, minute)
+            putExtra(AlarmClock.EXTRA_MESSAGE, label ?: "JARVIS Alarm")
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            appContext.startActivity(intent)
+            val timeStr = String.format(Locale.US, "%02d:%02d", hour24, minute)
+            val msg = when (lang) {
+                LanguageStyle.HINDI -> "जी सर, $timeStr का अलार्म सेट करने के लिए घड़ी खोल दी है।"
+                LanguageStyle.HINGLISH -> "जी सर, $timeStr का alarm सेट कर रहा हूँ।"
+                LanguageStyle.ENGLISH -> "Setting an alarm for $timeStr, sir."
+            }
+            ActionResult(true, "Alarm configured for $timeStr", msg, detectedLanguage = lang, verifiedCompletion = true)
+        } catch (_: Exception) {
+            val err = when (lang) {
+                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "इस डिवाइस पर Clock / Alarm ऐप नहीं मिला।"
+                LanguageStyle.ENGLISH -> "No Clock app found to set an alarm."
+            }
+            ActionResult(false, err, err, detectedLanguage = lang, verifiedCompletion = false)
+        }
+    }
+
+    private fun setTimer(durationSeconds: Int, label: String?, lang: LanguageStyle): ActionResult {
+        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+            putExtra(AlarmClock.EXTRA_LENGTH, durationSeconds)
+            putExtra(AlarmClock.EXTRA_MESSAGE, label ?: "JARVIS Timer")
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            appContext.startActivity(intent)
+            val mins = durationSeconds / 60
+            val secs = durationSeconds % 60
+            val human = if (mins > 0) "$mins min" + (if (secs > 0) " $secs sec" else "") else "$secs sec"
+            val msg = when (lang) {
+                LanguageStyle.HINDI -> "जी सर, $human का टाइमर सेट कर रहा हूँ।"
+                LanguageStyle.HINGLISH -> "जी सर, $human का timer लगा रहा हूँ।"
+                LanguageStyle.ENGLISH -> "Starting a timer for $human, sir."
+            }
+            ActionResult(true, "Timer configured ($human)", msg, detectedLanguage = lang, verifiedCompletion = true)
+        } catch (_: Exception) {
+            val err = when (lang) {
+                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "इस डिवाइस पर Timer ऐप उपलब्ध नहीं है।"
+                LanguageStyle.ENGLISH -> "No Timer app found on this device."
+            }
+            ActionResult(false, err, err, detectedLanguage = lang, verifiedCompletion = false)
+        }
+    }
+
+    private fun setReminder(title: String, triggerTimeMillis: Long?, lang: LanguageStyle): ActionResult {
+        val intent = Intent(Intent.ACTION_INSERT).apply {
+            data = CalendarContract.Events.CONTENT_URI
+            putExtra(CalendarContract.Events.TITLE, title)
+            if (triggerTimeMillis != null) {
+                putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, triggerTimeMillis)
+                putExtra(CalendarContract.EXTRA_EVENT_END_TIME, triggerTimeMillis + 1_800_000L)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            appContext.startActivity(intent)
+            val msg = when (lang) {
+                LanguageStyle.HINDI -> "जी सर, \"$title\" का रिमाइंडर सेव करने के लिए कैलेंडर खोल दिया है।"
+                LanguageStyle.HINGLISH -> "जी सर, \"$title\" का reminder save करने के लिए Calendar खोल दिया है।"
+                LanguageStyle.ENGLISH -> "Opened Calendar reminder for \"$title\", sir. Tap Save to confirm."
+            }
+            ActionResult(true, "Prepared reminder: \"$title\"", msg, detectedLanguage = lang, verifiedCompletion = true)
+        } catch (_: Exception) {
+            val err = when (lang) {
+                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "रिमाइंडर बनाने के लिए Calendar ऐप नहीं मिला।"
+                LanguageStyle.ENGLISH -> "No Calendar app found to create a reminder."
+            }
+            ActionResult(false, err, err, detectedLanguage = lang, verifiedCompletion = false)
+        }
+    }
+
+    private fun adjustBrightness(
+        action: BrightnessAction,
+        levelPercent: Int?,
+        lang: LanguageStyle
+    ): ActionResult {
+        if (!Settings.System.canWrite(appContext)) {
+            val msg = when (lang) {
+                LanguageStyle.HINDI -> "स्क्रीन की चमक बदलने के लिए कृपया 'Modify system settings' अनुमति चालू करें।"
+                LanguageStyle.HINGLISH -> "Brightness बदलने के लिए Modify System Settings permission ज़रूरी है। Settings स्क्रीन खोल रहा हूँ।"
+                LanguageStyle.ENGLISH -> "Write Settings permission is needed to change screen brightness."
+            }
+            try {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    Uri.parse("package:${appContext.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                appContext.startActivity(permIntent)
+            } catch (_: Exception) {
+            }
+            return ActionResult(false, msg, msg, detectedLanguage = lang, verifiedCompletion = false)
+        }
+
+        return try {
+            val resolver = appContext.contentResolver
+            if (action == BrightnessAction.AUTO) {
+                Settings.System.putInt(
+                    resolver,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                )
+                val msg = when (lang) {
+                    LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "जी सर, ऑटो ब्राइटनेस चालू कर दी है।"
+                    LanguageStyle.ENGLISH -> "Auto brightness enabled, sir."
+                }
+                return ActionResult(true, "Enabled automatic brightness", msg, detectedLanguage = lang, verifiedCompletion = true)
+            }
+
+            Settings.System.putInt(
+                resolver,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            )
+            val currentRaw = Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            val newRaw = when (action) {
+                BrightnessAction.UP -> (currentRaw + 48).coerceIn(15, 255)
+                BrightnessAction.DOWN -> (currentRaw - 48).coerceIn(15, 255)
+                BrightnessAction.SET -> (((levelPercent ?: 50).coerceIn(5, 100) / 100f) * 255f).toInt().coerceIn(15, 255)
+                BrightnessAction.AUTO -> currentRaw
+            }
+            Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, newRaw)
+            val pct = ((newRaw / 255f) * 100f).toInt().coerceIn(1, 100)
+            val msg = when (lang) {
+                LanguageStyle.HINDI -> "जी सर, स्क्रीन की चमक $pct प्रतिशत कर दी है।"
+                LanguageStyle.HINGLISH -> "जी सर, brightness $pct% कर दी है।"
+                LanguageStyle.ENGLISH -> "Screen brightness set to $pct%, sir."
+            }
+            ActionResult(true, "Brightness set to $pct%", msg, detectedLanguage = lang, verifiedCompletion = true)
+        } catch (e: Exception) {
+            ActionResult(false, "Failed to adjust brightness: ${e.message}", detectedLanguage = lang, verifiedCompletion = false)
+        }
+    }
+
+    private fun controlMedia(action: MediaAction, lang: LanguageStyle): ActionResult {
+        val keyCode = when (action) {
+            MediaAction.PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            MediaAction.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
+            MediaAction.PAUSE -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            MediaAction.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+            MediaAction.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            MediaAction.STOP -> KeyEvent.KEYCODE_MEDIA_STOP
+        }
+        return try {
+            val now = SystemClock.uptimeMillis()
+            audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+            audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+            val spoken = when (action) {
+                MediaAction.PLAY -> when (lang) {
+                    LanguageStyle.HINDI -> "जी सर, म्यूजिक चला रहा हूँ।"
+                    LanguageStyle.HINGLISH -> "जी सर, music play कर दिया है।"
+                    LanguageStyle.ENGLISH -> "Playing music, sir."
+                }
+                MediaAction.PAUSE, MediaAction.STOP -> when (lang) {
+                    LanguageStyle.HINDI -> "जी सर, म्यूजिक रोक दिया है।"
+                    LanguageStyle.HINGLISH -> "जी सर, music pause कर दिया है।"
+                    LanguageStyle.ENGLISH -> "Paused music, sir."
+                }
+                MediaAction.NEXT -> when (lang) {
+                    LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "जी सर, अगला गाना चला रहा हूँ।"
+                    LanguageStyle.ENGLISH -> "Skipping to next track, sir."
+                }
+                MediaAction.PREVIOUS -> when (lang) {
+                    LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "जी सर, पिछला गाना चला रहा हूँ।"
+                    LanguageStyle.ENGLISH -> "Playing previous track, sir."
+                }
+                MediaAction.PLAY_PAUSE -> when (lang) {
+                    LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "जी सर, म्यूजिक प्ले-पॉज़ टॉगल कर दिया है।"
+                    LanguageStyle.ENGLISH -> "Toggled media playback, sir."
+                }
+            }
+            ActionResult(true, "Media command sent: ${action.name}", spoken, detectedLanguage = lang, verifiedCompletion = true)
+        } catch (e: Exception) {
+            ActionResult(false, "Unable to control media: ${e.message}", detectedLanguage = lang, verifiedCompletion = false)
+        }
+    }
+
+    private fun navigateMaps(destination: String, lang: LanguageStyle): ActionResult {
+        val cleanDest = destination.trim()
+        if (cleanDest.isEmpty()) {
+            val err = when (lang) {
+                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "कृपया मंज़िल या जगह का नाम बताएं सर।"
+                LanguageStyle.ENGLISH -> "Please specify a destination to navigate to, sir."
+            }
+            return ActionResult(false, err, err, detectedLanguage = lang, verifiedCompletion = false)
+        }
+        val navIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("google.navigation:q=${Uri.encode(cleanDest)}")
+        ).apply {
+            setPackage("com.google.android.apps.maps")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val geoFallback = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("geo:0,0?q=${Uri.encode(cleanDest)}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+        return try {
+            try {
+                appContext.startActivity(navIntent)
+            } catch (_: Exception) {
+                appContext.startActivity(geoFallback)
+            }
+            val msg = when (lang) {
+                LanguageStyle.HINDI -> "जी सर, \"$cleanDest\" का नेविगेशन गूगल मैप्स पर शुरू कर रहा हूँ।"
+                LanguageStyle.HINGLISH -> "जी सर, Google Maps पर \"$cleanDest\" का navigation चालू कर रहा हूँ।"
+                LanguageStyle.ENGLISH -> "Starting Maps navigation to $cleanDest, sir."
+            }
+            ActionResult(true, "Opened navigation to $cleanDest", msg, detectedLanguage = lang, verifiedCompletion = true)
+        } catch (_: Exception) {
+            val err = when (lang) {
+                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "नेविगेशन के लिए Maps ऐप उपलब्ध नहीं है।"
+                LanguageStyle.ENGLISH -> "No Maps application is available for navigation."
+            }
+            ActionResult(false, err, err, detectedLanguage = lang, verifiedCompletion = false)
         }
     }
 }

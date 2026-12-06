@@ -161,6 +161,12 @@ object JarvisResponses {
         LanguageStyle.ENGLISH -> "It is currently $formattedTime, sir."
     }
 
+    fun currentDate(formattedDate: String, lang: LanguageStyle): String = when (lang) {
+        LanguageStyle.HINDI -> "जी सर, आज $formattedDate है।"
+        LanguageStyle.HINGLISH -> "जी सर, आज की तारीख $formattedDate है।"
+        LanguageStyle.ENGLISH -> "Today is $formattedDate, sir."
+    }
+
     fun batteryStatus(percent: Int, isCharging: Boolean, lang: LanguageStyle): String = when (lang) {
         LanguageStyle.HINDI -> if (isCharging) {
             "सर, आपके फ़ोन की बैटरी $percent प्रतिशत है और अभी चार्ज हो रही है।"

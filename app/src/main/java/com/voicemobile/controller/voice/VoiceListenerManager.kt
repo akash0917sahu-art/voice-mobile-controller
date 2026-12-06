@@ -211,7 +211,12 @@ class VoiceListenerManager(
                     }
 
                     if (continuousMode && !pausedForTts) {
-                        val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 900L else 400L
+                        val delay = when (error) {
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1100L
+                            SpeechRecognizer.ERROR_NO_MATCH,
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 1400L
+                            else -> 700L
+                        }
                         scheduleRestart(delay)
                     }
                 }
@@ -249,15 +254,24 @@ class VoiceListenerManager(
     }
 
     private fun mapErrorMessage(error: Int): String = when (error) {
-        SpeechRecognizer.ERROR_AUDIO -> "Audio recording error"
-        SpeechRecognizer.ERROR_CLIENT -> "Speech client error"
-        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission denied"
-        SpeechRecognizer.ERROR_NETWORK -> "Network error during speech recognition"
-        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Speech network timeout"
-        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Speech recognizer busy"
-        SpeechRecognizer.ERROR_SERVER -> "Speech server error"
-        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "Selected language is not supported"
-        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Selected language pack is unavailable"
-        else -> "Speech recognition error ($error)"
+        SpeechRecognizer.ERROR_AUDIO ->
+            "ऑडियो रिकॉर्डिंग त्रुटि (Audio recording error)"
+        SpeechRecognizer.ERROR_CLIENT ->
+            "स्पीच सिस्टम त्रुटि, कृपया पुनः प्रयास करें (Speech client error)"
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+            "माइक्रोफ़ोन अनुमति नहीं मिली (Microphone permission denied)"
+        SpeechRecognizer.ERROR_NETWORK ->
+            "इंटरनेट त्रुटि: स्पीच रिकग्निशन के लिए नेटवर्क आवश्यक है (Network error)"
+        SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+            "नेटवर्क टाइमआउट त्रुटि, कृपया कनेक्शन जाँचें (Network timeout)"
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+            "स्पीच रिकग्नाइज़र व्यस्त है, कृपया एक क्षण रुकें (Recognizer busy)"
+        SpeechRecognizer.ERROR_SERVER ->
+            "स्पीच सर्वर त्रुटि (Speech server error)"
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ->
+            "चयनित भाषा समर्थित नहीं है (Language not supported)"
+        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+            "चयनित भाषा पैक उपलब्ध नहीं है (Language pack unavailable)"
+        else -> "आवाज़ पहचानने में त्रुटि ($error)"
     }
 }

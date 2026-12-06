@@ -17,12 +17,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -53,6 +55,8 @@ fun PermissionStatusSection(
     onRequestMic: () -> Unit,
     onRequestContactsAndCall: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenNotificationAccessSettings: () -> Unit,
+    onOpenWriteSettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -68,6 +72,8 @@ fun PermissionStatusSection(
         status.hasMicPermission,
         commGranted,
         status.isAccessibilityConnected,
+        status.isNotificationAccessEnabled,
+        status.hasWriteSettingsPermission,
         status.hasOverlayPermission,
         status.isBatteryOptimizationIgnored
     ).count { it }
@@ -89,7 +95,7 @@ fun PermissionStatusSection(
                     modifier = Modifier.weight(1f)
                 ) {
                     SciFiStatusBadge(
-                        label = "$readyCount/5 ACTIVE",
+                        label = "$readyCount/7 READY",
                         dotColor = if (coreGranted) StatusGreen else StatusAmber
                     )
                     Text(
@@ -124,7 +130,7 @@ fun PermissionStatusSection(
                         icon = Icons.Rounded.Mic,
                         title = "Microphone Permission",
                         description = if (status.hasMicPermission) {
-                            "Granted for voice command recognition"
+                            "Granted for Hindi/English/Hinglish voice capture"
                         } else {
                             "Required to capture spoken commands"
                         },
@@ -140,8 +146,8 @@ fun PermissionStatusSection(
                         status.hasContactsPermission && status.hasCallPhonePermission ->
                             "Contacts & call granted (phone state optional)"
                         status.hasContactsPermission ->
-                            "Contacts granted; allow Phone for direct call placement"
-                        else -> "Required for Suraj/Papa contact matching and phone calls"
+                            "Contacts granted; allow Phone for direct calls"
+                        else -> "Required for Suraj/Papa contact search & calls"
                     }
                     PermissionItemRow(
                         icon = Icons.Rounded.Contacts,
@@ -155,10 +161,10 @@ fun PermissionStatusSection(
 
                     val accSubtitle = when {
                         status.isAccessibilityConnected ->
-                            "Connected for Back, Home, Recents, Scroll, Click & Media"
+                            "Connected for Back, Home, Scroll, Tap & WhatsApp verification"
                         status.isAccessibilityEnabledInSettings ->
                             "Enabled in settings, waiting for Android service bind"
-                        else -> "Enable Voice Controller Accessibility Service"
+                        else -> "Enable JARVIS Accessibility Service"
                     }
                     PermissionItemRow(
                         icon = Icons.Rounded.AccessibilityNew,
@@ -171,12 +177,40 @@ fun PermissionStatusSection(
                     )
 
                     PermissionItemRow(
+                        icon = Icons.Rounded.NotificationsActive,
+                        title = "Notification Reader Access",
+                        description = if (status.isNotificationAccessEnabled) {
+                            "Connected (OTP & banking alerts stay hidden for privacy)"
+                        } else {
+                            "Optional: allows reading & summarizing WhatsApp/app notifications"
+                        },
+                        statusLabel = if (status.isNotificationAccessEnabled) "Active" else "Off",
+                        statusColor = if (status.isNotificationAccessEnabled) StatusGreen else StatusAmber,
+                        actionLabel = if (status.isNotificationAccessEnabled) "Settings" else "Enable",
+                        onAction = onOpenNotificationAccessSettings
+                    )
+
+                    PermissionItemRow(
+                        icon = Icons.Rounded.Brightness6,
+                        title = "System Brightness Control",
+                        description = if (status.hasWriteSettingsPermission) {
+                            "Granted to adjust screen brightness by voice"
+                        } else {
+                            "Optional: Modify System Settings needed for voice brightness"
+                        },
+                        statusLabel = if (status.hasWriteSettingsPermission) "Granted" else "Optional",
+                        statusColor = if (status.hasWriteSettingsPermission) StatusGreen else StatusAmber,
+                        actionLabel = if (status.hasWriteSettingsPermission) null else "Allow",
+                        onAction = onOpenWriteSettings
+                    )
+
+                    PermissionItemRow(
                         icon = Icons.Rounded.Layers,
                         title = "Floating Overlay",
                         description = if (status.hasOverlayPermission) {
-                            "Allowed for floating mic pill over other apps"
+                            "Allowed for floating mic HUD over apps"
                         } else {
-                            "Optional floating mic button over apps"
+                            "Optional floating permission"
                         },
                         statusLabel = if (status.hasOverlayPermission) "Allowed" else "Optional",
                         statusColor = if (status.hasOverlayPermission) StatusGreen else StatusAmber,
@@ -188,7 +222,7 @@ fun PermissionStatusSection(
                         icon = Icons.Rounded.BatteryChargingFull,
                         title = "Background Battery Access",
                         description = if (status.isBatteryOptimizationIgnored) {
-                            "Unrestricted for reliable continuous listening"
+                            "Unrestricted for reliable continuous / wake-word listening"
                         } else {
                             "Recommended if continuous mic stops in background"
                         },

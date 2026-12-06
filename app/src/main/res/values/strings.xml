@@ -5,4 +5,5 @@
     <string name="accessibility_service_description">Allows JARVIS Voice Controller to perform navigation actions (Back, Home, Recents, Notifications, Quick Settings, Lock Screen, Screenshot), tap UI buttons by spoken text, scroll screens, type and send messages on your confirmation, and control your device hands-free.</string>
     <string name="foreground_channel_name">JARVIS Voice Listening</string>
     <string name="foreground_channel_description">Keeps continuous hands-free JARVIS voice control active in the background.</string>
+    <string name="notification_service_label">JARVIS Notification Reader</string>
 </resources>

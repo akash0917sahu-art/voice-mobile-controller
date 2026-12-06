@@ -115,9 +115,11 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
     val settings by viewModel.settings.collectAsState()
     val aliases by viewModel.aliases.collectAsState()
     val permissions by viewModel.permissions.collectAsState()
+    val connectedApps by viewModel.connectedApps.collectAsState()
     val listenerState by viewModel.listenerState.collectAsState()
     val isThinking by viewModel.isThinking.collectAsState()
     val isSpeaking by viewModel.isSpeaking.collectAsState()
+    val availableTtsVoices by viewModel.availableTtsVoices.collectAsState()
     val partialTranscript by viewModel.partialTranscript.collectAsState()
     val rmsDb by viewModel.rmsDb.collectAsState()
     val listenerError by viewModel.listenerError.collectAsState()
@@ -211,6 +213,21 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
         context.startActivity(
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
+    }
+
+    val openNotificationAccessSettings: () -> Unit = {
+        context.startActivity(
+            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    val openWriteSettings: () -> Unit = {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_WRITE_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
     }
 
     val openOverlaySettings: () -> Unit = {
@@ -449,27 +466,40 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
             ) { tab ->
                 when (tab) {
                     0 -> HomeScreen(
+                        settings = settings,
                         permissions = permissions,
+                        connectedApps = connectedApps,
                         listenerState = listenerState,
                         isThinking = isThinking,
                         isSpeaking = isSpeaking,
                         rmsDb = rmsDb,
                         partialTranscript = partialTranscript,
                         listenerError = listenerError,
-                        continuousEnabled = settings.continuousListenEnabled,
                         conversationState = conversationState,
                         detectedLanguage = detectedLanguage,
                         callState = callState,
                         latestLog = logs.firstOrNull(),
                         totalLogsCount = logs.size,
                         onToggleListening = requestMicAndListen,
+                        onStopSpeaking = viewModel::stopSpeaking,
                         onContinuousToggle = handleContinuousToggle,
+                        onWakeWordToggle = { enabled ->
+                            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissions.hasNotificationPermission) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            if (enabled && !permissions.hasMicPermission) {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                            viewModel.setWakeWordEnabled(enabled)
+                        },
                         onRequestMic = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                         onRequestContactsAndCall = requestContactsAndCall,
                         onOpenAccessibilitySettings = openAccessibilitySettings,
+                        onOpenNotificationAccessSettings = openNotificationAccessSettings,
+                        onOpenWriteSettings = openWriteSettings,
                         onOpenOverlaySettings = openOverlaySettings,
                         onOpenBatterySettings = openBatterySettings,
-                        onSubmitTextCommand = viewModel::processCommand,
+                        onSubmitTextCommand = { viewModel.processCommand(it) },
                         onNavigateToChat = { selectedTab = 1 },
                         onNavigateToHistory = { selectedTab = 3 }
                     )
@@ -488,7 +518,9 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                         lastPipelineTrace = lastTrace,
                         logs = logs,
                         onToggleListening = requestMicAndListen,
-                        onSubmitTextCommand = viewModel::processCommand
+                        onStopSpeaking = viewModel::stopSpeaking,
+                        onClearMemory = viewModel::clearMemory,
+                        onSubmitTextCommand = { viewModel.processCommand(it) }
                     )
 
                     2 -> CommandsGuideScreen(
@@ -510,6 +542,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                     else -> SettingsScreen(
                         settings = settings,
                         aliases = aliases,
+                        availableTtsVoices = availableTtsVoices,
                         aiTestStatus = aiTestStatus,
                         bridgeStatusMessage = bridgeStatusMessage,
                         isRootBinaryPresent = viewModel.isBridgeBinaryDetected(PrivilegedBridgeMode.ROOT_SU),
@@ -519,14 +552,28 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                         onTtsToggle = viewModel::setTtsEnabled,
                         onTtsRateChange = viewModel::setTtsSpeechRate,
                         onTtsVolumeChange = viewModel::setTtsVolume,
+                        onTtsVoiceSelected = viewModel::setTtsVoiceName,
                         onContinuousToggle = handleContinuousToggle,
+                        onWakeWordToggle = { enabled ->
+                            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissions.hasNotificationPermission) {
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            if (enabled && !permissions.hasMicPermission) {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                            viewModel.setWakeWordEnabled(enabled)
+                        },
+                        onPrivacyMaskNotifToggle = viewModel::setPrivacyMaskSensitiveNotifications,
                         onSaveAiBrain = viewModel::setAiBrainConfig,
                         onTestAiBrain = viewModel::testAiBrainConnection,
                         onAddAlias = viewModel::addAlias,
+                        onUpdateAlias = viewModel::updateAlias,
                         onRemoveAlias = viewModel::removeAlias,
+                        onClearMemory = viewModel::clearMemory,
                         onBridgeModeSelected = viewModel::setPrivilegedBridgeMode,
                         onTestBridge = viewModel::testPrivilegedBridge,
                         onOpenAccessibilitySettings = openAccessibilitySettings,
+                        onOpenNotificationAccessSettings = openNotificationAccessSettings,
                         onOpenBatterySettings = openBatterySettings
                     )
                 }

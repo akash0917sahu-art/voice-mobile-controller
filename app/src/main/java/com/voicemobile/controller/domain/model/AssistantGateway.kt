@@ -4,7 +4,7 @@ import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.domain.parser.ContactEntry
 
 /**
- * Abstraction over real Android device actions so [AiBrainEngine] / [ConversationManager]
+ * Abstraction over real Android device actions so [ConversationManager]
  * can be unit-tested thoroughly while executing real Android system actions at runtime.
  */
 interface AssistantGateway {
@@ -27,4 +27,13 @@ interface AssistantGateway {
         lang: LanguageStyle,
         privilegedMode: PrivilegedBridgeMode
     ): ActionResult
+
+    fun readNotifications(filterApp: String?, lang: LanguageStyle): ActionResult {
+        val msg = when (lang) {
+            LanguageStyle.HINDI -> "नोटिफिकेशन पढ़ने के लिए Notification Access अनुमति आवश्यक है।"
+            LanguageStyle.HINGLISH -> "Notifications पढ़ने के लिए Notification Access permission ज़रूरी है।"
+            LanguageStyle.ENGLISH -> "Notification Access permission is required to read notifications."
+        }
+        return ActionResult(false, msg, msg, lang, verifiedCompletion = false)
+    }
 }

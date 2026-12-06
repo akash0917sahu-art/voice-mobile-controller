@@ -22,6 +22,13 @@ sealed interface VoiceCommand {
 
     data class Torch(val enabled: Boolean?) : VoiceCommand
 
+    data class Brightness(
+        val action: BrightnessAction,
+        val levelPercent: Int? = null
+    ) : VoiceCommand
+
+    data class MediaControl(val action: MediaAction) : VoiceCommand
+
     data class OpenSettings(val section: SettingsSection) : VoiceCommand
 
     data class CallContact(val contactQuery: String) : VoiceCommand
@@ -38,6 +45,34 @@ sealed interface VoiceCommand {
     data class GetWeather(val cityQuery: String? = null) : VoiceCommand
 
     data object GetTime : VoiceCommand
+
+    data object GetDate : VoiceCommand
+
+    data class SetAlarm(
+        val hour24: Int,
+        val minute: Int,
+        val label: String? = null
+    ) : VoiceCommand
+
+    data class SetTimer(
+        val durationSeconds: Int,
+        val label: String? = null
+    ) : VoiceCommand
+
+    data class SetReminder(
+        val title: String,
+        val triggerTimeMillis: Long? = null
+    ) : VoiceCommand
+
+    data class NavigateMaps(val destination: String) : VoiceCommand
+
+    data class ReadNotifications(val filterApp: String? = null) : VoiceCommand
+
+    data object ClearMemory : VoiceCommand
+
+    data object WakeOnly : VoiceCommand
+
+    data class ChatReply(val message: String) : VoiceCommand
 
     data class SelectOption(val index: Int, val rawText: String) : VoiceCommand
 
@@ -81,6 +116,22 @@ enum class VolumeAction {
     MUTE,
     UNMUTE,
     MAX
+}
+
+enum class BrightnessAction {
+    UP,
+    DOWN,
+    SET,
+    AUTO
+}
+
+enum class MediaAction {
+    PLAY_PAUSE,
+    PLAY,
+    PAUSE,
+    NEXT,
+    PREVIOUS,
+    STOP
 }
 
 enum class SettingsSection {

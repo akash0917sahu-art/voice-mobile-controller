@@ -189,6 +189,98 @@ private val commandCategories = listOf(
                 testPhrase = "Wi-Fi settings kholo"
             )
         )
+    ),
+    CommandCategory(
+        name = "Date, Alarms, Timers & Reminders",
+        examples = listOf(
+            CommandExample(
+                title = "Today's Date & Day",
+                english = "What is today's date?",
+                hinglish = "Aaj ki tarikh kya hai?",
+                hindi = "आज की तारीख क्या है?",
+                testPhrase = "Aaj ki tarikh kya hai?"
+            ),
+            CommandExample(
+                title = "Set Alarm",
+                english = "Set alarm for 7:30 AM",
+                hinglish = "Subah 7 baje ka alarm lagao",
+                hindi = "सुबह 7 बजे का अलार्म लगाओ",
+                testPhrase = "Subah 7 baje ka alarm lagao"
+            ),
+            CommandExample(
+                title = "Countdown Timer",
+                english = "Set timer for 5 minutes",
+                hinglish = "5 minute ka timer lagao",
+                hindi = "5 मिनट का टाइमर लगाओ",
+                testPhrase = "5 minute ka timer lagao"
+            ),
+            CommandExample(
+                title = "Calendar Reminder",
+                english = "Remind me to drink water in 30 minutes",
+                hinglish = "Meeting ka reminder lagao",
+                hindi = "मीटिंग का रिमाइंडर लगाओ",
+                testPhrase = "Meeting ka reminder lagao"
+            )
+        )
+    ),
+    CommandCategory(
+        name = "Media, Brightness, Maps & Notifications",
+        examples = listOf(
+            CommandExample(
+                title = "Music / Media Controls",
+                english = "Play music / pause music / next track",
+                hinglish = "Gaana chalao / music pause karo / agla gaana",
+                hindi = "गाना चलाओ / म्यूजिक रोको / अगला गाना",
+                testPhrase = "Gaana chalao"
+            ),
+            CommandExample(
+                title = "Screen Brightness Control",
+                english = "Brightness up / brightness 60% / auto brightness",
+                hinglish = "Brightness badhao / brightness kam karo",
+                hindi = "स्क्रीन की चमक बढ़ाओ",
+                testPhrase = "Brightness 60%"
+            ),
+            CommandExample(
+                title = "Google Maps Navigation",
+                english = "Navigate to New Delhi Railway Station",
+                hinglish = "Taj Mahal ka rasta dikhao",
+                hindi = "ताजमहल का रास्ता दिखाओ",
+                testPhrase = "Taj Mahal ka rasta dikhao"
+            ),
+            CommandExample(
+                title = "Smart Notification Summary (Privacy Protected)",
+                english = "Read my notifications / WhatsApp notifications",
+                hinglish = "Notifications padho / WhatsApp notification batao",
+                hindi = "नोटिफिकेशन पढ़ो / ज़रूरी सूचना बताओ",
+                testPhrase = "Notifications padho"
+            )
+        )
+    ),
+    CommandCategory(
+        name = "Multi-Action, Wake Word & Memory",
+        examples = listOf(
+            CommandExample(
+                title = "Compound Voice Commands",
+                english = "Torch on and volume up / Open YouTube and search lofi",
+                hinglish = "Torch on karo aur volume badhao",
+                hindi = "टॉर्च चालू करो और वॉल्यूम बढ़ाओ",
+                testPhrase = "Torch on karo aur volume badhao"
+            ),
+            CommandExample(
+                title = "Teach Custom Alias",
+                english = "Learn morning means torch on",
+                hinglish = "Jab main bolun batti jala to torch on karo",
+                hindi = "सीखो बत्ती जला मतलब टॉर्च ऑन",
+                testPhrase = "Jab main bolun batti jala to torch on karo"
+            ),
+            CommandExample(
+                title = "Clear Conversation Memory",
+                english = "Clear memory / reset conversation",
+                hinglish = "Memory clear karo",
+                hindi = "मेमोरी क्लियर करो",
+                testPhrase = "Memory clear karo"
+            )
+        )
     )
 )
 

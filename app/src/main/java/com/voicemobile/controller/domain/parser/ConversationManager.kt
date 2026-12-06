@@ -41,6 +41,7 @@ class ConversationManager(
     private var lastContactName: String? = null
     private var lastOpenedApp: String? = null
     private var stateUpdatedAtMillis: Long = 0L
+    private var awakeUntilMillis: Long = 0L
     private var unknownCounter = 0
 
     fun resetConversation() {
@@ -48,15 +49,31 @@ class ConversationManager(
         stateUpdatedAtMillis = clock()
     }
 
+    fun clearMemory() {
+        _state.value = ConversationState.Idle
+        lastContactName = null
+        lastOpenedApp = null
+        stateUpdatedAtMillis = 0L
+        awakeUntilMillis = 0L
+        unknownCounter = 0
+        _lastPipelineTrace.value = null
+    }
+
     private fun updateState(newState: ConversationState) {
         _state.value = newState
         stateUpdatedAtMillis = clock()
+    }
+
+    private fun isAwakeWindowActive(): Boolean {
+        return clock() <= awakeUntilMillis
     }
 
     suspend fun handleUtterance(
         rawTranscript: String,
         preferredLanguageOverride: LanguageStyle? = null,
         privilegedMode: PrivilegedBridgeMode = PrivilegedBridgeMode.DISABLED,
+        requireWakeWord: Boolean = false,
+        fromVoiceInput: Boolean = false,
         onAnnounce: suspend (String, LanguageStyle) -> Unit = { _, _ -> },
         onPermissionRequired: (String) -> Unit = {}
     ): ActionResult {
@@ -92,14 +109,70 @@ class ConversationManager(
         val normalized = TextNormalizer.normalizeForNlu(trimmed)
         stages.add("Context Analysis")
 
-        // Stage 5 & 6: Intent Detection & Entity Extraction (Local NLU + Optional AI LLM)
+        // Stage 4b: Optional Wake Word Gate for hands-free listening
+        val wakeWordHeard = TextNormalizer.containsWakeWord(trimmed)
+        if (wakeWordHeard) {
+            awakeUntilMillis = clock() + 15_000L
+        }
+        if (requireWakeWord && fromVoiceInput && currentState is ConversationState.Idle &&
+            !wakeWordHeard && !isAwakeWindowActive()
+        ) {
+            val ignoredResult = ActionResult(
+                success = true,
+                message = "Waiting for wake word \"JARVIS\"",
+                spokenFeedback = "",
+                detectedLanguage = detectedLang,
+                verifiedCompletion = false,
+                ignored = true
+            )
+            return ignoredResult
+        }
+
+        // Stage 5 & 6: Intent Detection & Entity Extraction (Compound, Local NLU + Optional AI LLM)
         val aliases = aliasStore?.getAliases().orEmpty()
-        var semantic = SemanticIntentAnalyzer.analyze(
+        val compoundSteps = SemanticIntentAnalyzer.analyzeCompound(
             rawInput = trimmed,
             conversationState = currentState,
             lastContactName = lastContactName,
             aliases = aliases
         )
+
+        if (compoundSteps.size >= 2) {
+            stages.add("Compound Planning (${compoundSteps.size} steps)")
+            stages.add("Execution")
+            val stepResults = mutableListOf<ActionResult>()
+            for (step in compoundSteps) {
+                val res = try {
+                    routeCommand(
+                        rawTrimmed = trimmed,
+                        command = step.command,
+                        currentState = _state.value,
+                        lang = detectedLang,
+                        privilegedMode = privilegedMode,
+                        stages = stages,
+                        onAnnounce = onAnnounce,
+                        onPermissionRequired = onPermissionRequired
+                    )
+                } catch (e: Exception) {
+                    ActionResult(false, e.message ?: "error", e.message ?: "error", detectedLang, false)
+                }
+                stepResults.add(res)
+                if (_state.value !is ConversationState.Idle || !res.success) {
+                    break
+                }
+            }
+            stages.add("Result Verification")
+            stages.add("Voice Response")
+            val combinedMsg = stepResults.joinToString(" • ") { it.message }
+            val combinedSpoken = stepResults.mapNotNull { it.spokenFeedback.takeIf { s -> s.isNotBlank() } }.joinToString(" ")
+            val allOk = stepResults.all { it.success }
+            val allVerified = stepResults.all { it.verifiedCompletion }
+            val compoundResult = ActionResult(allOk, combinedMsg, combinedSpoken.ifBlank { combinedMsg }, detectedLang, allVerified)
+            recordTrace(trimmed, normalized, detectedLang, compoundSteps.last().entities, stages, compoundResult)
+            return compoundResult
+        }
+
+        var semantic = compoundSteps.first()
 
         val shouldTryLlm = semantic.command is VoiceCommand.Unknown &&
             currentState !is ConversationState.AwaitingMessageBody &&
@@ -392,6 +465,32 @@ class ConversationManager(
                 val msg = JarvisResponses.helpOverview(lang)
                 ActionResult(true, msg, msg, lang, verifiedCompletion = true)
             }
+            VoiceCommand.WakeOnly -> {
+                awakeUntilMillis = clock() + 15_000L
+                val msg = when (lang) {
+                    LanguageStyle.HINDI -> "जी सर, सुन रहा हूँ — बताइए क्या करना है?"
+                    LanguageStyle.HINGLISH -> "जी सर, सुन रहा हूँ — बोलिए?"
+                    LanguageStyle.ENGLISH -> "Yes sir, I'm listening."
+                }
+                ActionResult(true, msg, msg, lang, verifiedCompletion = true)
+            }
+            VoiceCommand.ClearMemory -> {
+                clearMemory()
+                val msg = when (lang) {
+                    LanguageStyle.HINDI -> "जी सर, मैंने पिछली बातचीत की मेमोरी साफ़ कर दी है।"
+                    LanguageStyle.HINGLISH -> "जी सर, मैंने conversation memory clear कर दी है।"
+                    LanguageStyle.ENGLISH -> "Conversation memory cleared, sir."
+                }
+                ActionResult(true, msg, msg, lang, verifiedCompletion = true)
+            }
+            is VoiceCommand.ReadNotifications -> {
+                stages.add("Permission Check")
+                stages.add("Execution")
+                gateway.readNotifications(command.filterApp, lang)
+            }
+            is VoiceCommand.ChatReply -> {
+                ActionResult(true, command.message, command.message, lang, verifiedCompletion = true)
+            }
             is VoiceCommand.SelectOption -> {
                 val clarify = JarvisResponses.clarifyWithContext(currentState, lang, unknownCounter++)
                 ActionResult(false, clarify, clarify, lang, verifiedCompletion = false)
@@ -427,6 +526,12 @@ class ConversationManager(
         is VoiceCommand.SendWhatsAppMessage,
         VoiceCommand.OpenContacts,
         is VoiceCommand.OpenSettings,
+        is VoiceCommand.SetAlarm,
+        is VoiceCommand.SetTimer,
+        is VoiceCommand.SetReminder,
+        is VoiceCommand.NavigateMaps,
+        is VoiceCommand.ReadNotifications,
+        VoiceCommand.ClearMemory,
         VoiceCommand.StopListening -> true
         else -> false
     }
