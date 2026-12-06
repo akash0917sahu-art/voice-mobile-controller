@@ -80,6 +80,11 @@ object SemanticIntentAnalyzer {
             }
         }
 
+        // 1b. Voice Command Learning ("Jab main bolun batti jala to torch on karo") before strict parser
+        parseVoiceLearnAlias(correctedRaw, norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+
         // 2. Preserve direct strict parser for exact/type commands first
         val baseParsed = VoiceCommandParser.parse(correctedRaw)
         if (baseParsed !is VoiceCommand.Unknown) {
@@ -121,11 +126,6 @@ object SemanticIntentAnalyzer {
 
         // 7. Close app ("YouTube band karo", "Close this app")
         parseCloseApp(norm)?.let { cmd ->
-            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
-        }
-
-        // 7b. Voice Command Learning ("Jab main bolun batti jala to torch on karo")
-        parseVoiceLearnAlias(correctedRaw, norm)?.let { cmd ->
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
