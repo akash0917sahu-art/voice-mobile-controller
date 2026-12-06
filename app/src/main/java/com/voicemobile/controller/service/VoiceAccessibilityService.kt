@@ -216,6 +216,93 @@ class VoiceAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
+    fun isWhatsAppInForeground(): Boolean {
+        val pkg = rootInActiveWindow?.packageName?.toString()
+            ?: AccessibilityBridge.activePackage.value
+            ?: return false
+        return pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b"
+    }
+
+    fun prepareWhatsAppDraft(text: String): Boolean {
+        if (!isWhatsAppInForeground()) return false
+        val composer = findWhatsAppComposerNode() ?: return false
+        if (!composer.isFocused) {
+            composer.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            composer.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return composer.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    fun clickWhatsAppSend(): Boolean {
+        if (!isWhatsAppInForeground()) return false
+        val roots = collectRootNodes()
+        for (root in roots) {
+            val sendBtn = findWhatsAppSendButton(root)
+            if (sendBtn != null) {
+                if (sendBtn.isClickable && sendBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+                val bounds = Rect()
+                sendBtn.getBoundsInScreen(bounds)
+                if (!bounds.isEmpty && dispatchTap(bounds.exactCenterX(), bounds.exactCenterY())) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fun isWhatsAppDraftStillPresent(expectedDraft: String): Boolean {
+        val composer = findWhatsAppComposerNode() ?: return false
+        val currentText = composer.text?.toString()?.trim().orEmpty()
+        return currentText == expectedDraft.trim()
+    }
+
+    private fun findWhatsAppComposerNode(): AccessibilityNodeInfo? {
+        val roots = collectRootNodes()
+        for (root in roots) {
+            findNodeByViewIdSuffix(root, ":id/entry")?.let {
+                if (it.isVisibleToUser && it.isEditable) return it
+            }
+        }
+        for (root in roots) {
+            findFirstEditableNode(root)?.let { return it }
+        }
+        return null
+    }
+
+    private fun findWhatsAppSendButton(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isVisibleToUser && node.isEnabled) {
+            val viewId = node.viewIdResourceName.orEmpty()
+            val desc = node.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            if (viewId.endsWith(":id/send") || desc == "send" || desc == "भेजें") {
+                return node
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            findWhatsAppSendButton(child)?.let { return it }
+        }
+        return null
+    }
+
+    private fun findNodeByViewIdSuffix(
+        node: AccessibilityNodeInfo,
+        suffix: String
+    ): AccessibilityNodeInfo? {
+        if (node.viewIdResourceName?.endsWith(suffix) == true) {
+            return node
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            findNodeByViewIdSuffix(child, suffix)?.let { return it }
+        }
+        return null
+    }
+
     private fun dispatchScrollGesture(direction: ScrollDirection): Boolean {
         val metrics = resources.displayMetrics
         val width = metrics.widthPixels.toFloat().coerceAtLeast(100f)

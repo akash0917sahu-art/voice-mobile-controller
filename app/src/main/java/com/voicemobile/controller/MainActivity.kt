@@ -11,7 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MenuBook
@@ -45,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.ui.MainViewModel
 import com.voicemobile.controller.ui.screens.CommandsGuideScreen
@@ -80,6 +80,9 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
     val partialTranscript by viewModel.partialTranscript.collectAsState()
     val rmsDb by viewModel.rmsDb.collectAsState()
     val listenerError by viewModel.listenerError.collectAsState()
+    val conversationState by viewModel.conversationState.collectAsState()
+    val detectedLanguage by viewModel.lastDetectedLanguage.collectAsState()
+    val callState by viewModel.callState.collectAsState()
     val logs by viewModel.logs.collectAsState()
     val lastParsedSummary by viewModel.lastParsedSummary.collectAsState()
     val bridgeStatusMessage by viewModel.bridgeStatusMessage.collectAsState()
@@ -120,12 +123,28 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
         viewModel.refreshPermissions()
     }
 
+    val commPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshPermissions()
+    }
+
     val requestMicAndListen: () -> Unit = {
         if (!permissions.hasMicPermission) {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         } else {
             viewModel.toggleListening()
         }
+    }
+
+    val requestContactsAndCall: () -> Unit = {
+        commPermissionsLauncher.launch(
+            arrayOf(
+                Manifest.permission.READ_CONTACTS,
+                Manifest.permission.CALL_PHONE,
+                Manifest.permission.READ_PHONE_STATE
+            )
+        )
     }
 
     val handleContinuousToggle: (Boolean) -> Unit = { enabled ->
@@ -162,7 +181,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Voice Controller") },
+                title = { Text("JARVIS Controller") },
                 actions = {
                     FilterChip(
                         selected = true,
@@ -229,10 +248,14 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                 partialTranscript = partialTranscript,
                 lastParsedSummary = lastParsedSummary,
                 listenerError = listenerError,
+                conversationState = conversationState,
+                detectedLanguage = detectedLanguage,
+                callState = callState,
                 logs = logs,
                 onMicClick = requestMicAndListen,
                 onContinuousToggle = handleContinuousToggle,
                 onRequestMic = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                onRequestContactsAndCall = requestContactsAndCall,
                 onOpenAccessibilitySettings = openAccessibilitySettings,
                 onOpenOverlaySettings = openOverlaySettings,
                 onOpenBatterySettings = openBatterySettings,
@@ -256,6 +279,8 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                 isRishBinaryPresent = viewModel.isBridgeBinaryDetected(PrivilegedBridgeMode.SHIZUKU_RISH),
                 onLanguageSelected = viewModel::setLanguage,
                 onTtsToggle = viewModel::setTtsEnabled,
+                onTtsRateChange = viewModel::setTtsSpeechRate,
+                onTtsVolumeChange = viewModel::setTtsVolume,
                 onContinuousToggle = handleContinuousToggle,
                 onBridgeModeSelected = viewModel::setPrivilegedBridgeMode,
                 onTestBridge = viewModel::testPrivilegedBridge,

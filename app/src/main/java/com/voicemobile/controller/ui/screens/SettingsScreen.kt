@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.data.UserSettings
 import com.voicemobile.controller.voice.VoiceLanguage
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -43,6 +46,8 @@ fun SettingsScreen(
     isRishBinaryPresent: Boolean,
     onLanguageSelected: (VoiceLanguage) -> Unit,
     onTtsToggle: (Boolean) -> Unit,
+    onTtsRateChange: (Float) -> Unit,
+    onTtsVolumeChange: (Float) -> Unit,
     onContinuousToggle: (Boolean) -> Unit,
     onBridgeModeSelected: (PrivilegedBridgeMode) -> Unit,
     onTestBridge: () -> Unit,
@@ -71,10 +76,16 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Recognition Language",
+                            text = "Preferred Language & Detection",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Auto-Detect automatically matches Hindi, English, or Hinglish based on how you speak.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
                     VoiceLanguage.entries.forEach { language ->
                         Row(
@@ -118,7 +129,7 @@ fun SettingsScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Voice & Feedback",
+                            text = "Natural Voice & Feedback",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
@@ -129,9 +140,9 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Spoken TTS Confirmation", style = MaterialTheme.typography.bodyMedium)
+                            Text("Spoken JARVIS Confirmation", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "Speaks back execution results and pauses mic while speaking",
+                                "Speaks natural Hindi/English/Hinglish feedback and pauses mic while speaking",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -139,6 +150,44 @@ fun SettingsScreen(
                         Switch(
                             checked = settings.ttsEnabled,
                             onCheckedChange = onTtsToggle
+                        )
+                    }
+
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Voice Speed", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "${String.format(Locale.US, "%.2f", settings.ttsSpeechRate)}x",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = settings.ttsSpeechRate,
+                            onValueChange = onTtsRateChange,
+                            valueRange = 0.75f..1.5f
+                        )
+                    }
+
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Voice Volume", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "${(settings.ttsVolume * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = settings.ttsVolume,
+                            onValueChange = onTtsVolumeChange,
+                            valueRange = 0.2f..1.0f
                         )
                     }
 

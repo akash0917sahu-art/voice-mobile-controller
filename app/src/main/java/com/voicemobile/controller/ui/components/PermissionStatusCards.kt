@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Warning
@@ -38,6 +39,7 @@ import com.voicemobile.controller.ui.theme.StatusRed
 fun PermissionStatusSection(
     status: PermissionStatus,
     onRequestMic: () -> Unit,
+    onRequestContactsAndCall: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
@@ -56,7 +58,7 @@ fun PermissionStatusSection(
             icon = Icons.Rounded.Mic,
             title = "Microphone",
             subtitle = if (status.hasMicPermission) {
-                if (status.isSpeechAvailable) "Ready for voice recognition"
+                if (status.isSpeechAvailable) "Ready for Hindi, English & Hinglish voice recognition"
                 else "Permission granted, but speech recognizer unavailable"
             } else {
                 "Required to hear voice commands"
@@ -67,10 +69,36 @@ fun PermissionStatusSection(
             onActionClick = onRequestMic
         )
 
+        val allCommGranted = status.hasContactsPermission &&
+            status.hasCallPhonePermission &&
+            status.hasPhoneStatePermission
+        val commSubtitle = when {
+            allCommGranted -> "Contacts lookup, direct calling & call-state monitoring ready"
+            status.hasContactsPermission -> "Contacts granted; grant Phone permissions for direct calling"
+            else -> "Needed to look up contacts & place voice-confirmed calls"
+        }
+        PermissionCard(
+            icon = Icons.Rounded.Contacts,
+            title = "Contacts & Calling",
+            subtitle = commSubtitle,
+            statusLabel = when {
+                allCommGranted -> "Ready"
+                status.hasContactsPermission -> "Partial"
+                else -> "Needed"
+            },
+            statusColor = when {
+                allCommGranted -> StatusGreen
+                status.hasContactsPermission -> StatusAmber
+                else -> StatusRed
+            },
+            actionLabel = if (allCommGranted) null else "Grant",
+            onActionClick = onRequestContactsAndCall
+        )
+
         val accessibilitySubtitle = when {
-            status.isAccessibilityConnected -> "Connected: screen tap, scroll, type & navigation active"
+            status.isAccessibilityConnected -> "Connected: taps, scrolling, WhatsApp draft/send & navigation active"
             status.isAccessibilityEnabledInSettings -> "Enabled in settings; awaiting system binding"
-            else -> "Required for taps, scrolling, typing & global navigation"
+            else -> "Required for taps, scrolling, typing & verified WhatsApp send"
         }
         PermissionCard(
             icon = Icons.Rounded.AccessibilityNew,

@@ -137,4 +137,46 @@ class VoiceCommandParserTest {
         assertTrue(VoiceCommandParser.parse("") is VoiceCommand.Unknown)
         assertTrue(VoiceCommandParser.parse("tell me a random joke") is VoiceCommand.Unknown)
     }
+
+    @Test
+    fun `parses JARVIS conversational messaging, calling, weather, and time`() {
+        assertEquals(
+            VoiceCommand.SendWhatsAppMessage("suraj bhai", null),
+            VoiceCommandParser.parse("Jarvis, Suraj bhai ko message bhejo.")
+        )
+        assertEquals(
+            VoiceCommand.SendWhatsAppMessage("Suraj", "I am coming home"),
+            VoiceCommandParser.parse("Send a message to Suraj saying I am coming home.")
+        )
+        assertEquals(
+            VoiceCommand.CallContact("brother"),
+            VoiceCommandParser.parse("Call my brother.")
+        )
+        assertEquals(
+            VoiceCommand.CallContact("papa"),
+            VoiceCommandParser.parse("Papa ko phone lagao.")
+        )
+        assertEquals(
+            VoiceCommand.CallContact("suraj bhai"),
+            VoiceCommandParser.parse("Jarvis, Suraj bhai ko call karo.")
+        )
+        assertEquals(
+            VoiceCommand.GetWeather(null),
+            VoiceCommandParser.parse("Mujhe weather batao.")
+        )
+        assertEquals(
+            VoiceCommand.GetWeather("delhi"),
+            VoiceCommandParser.parse("Delhi ka weather batao")
+        )
+        assertEquals(
+            VoiceCommand.GetTime,
+            VoiceCommandParser.parse("What's the time?")
+        )
+        assertEquals(
+            VoiceCommand.TypeText("main 10 minute mein aa raha hoon"),
+            VoiceCommandParser.parse("Likho, main 10 minute mein aa raha hoon.")
+        )
+        assertEquals(VoiceCommand.ConfirmAction, VoiceCommandParser.parse("Haan bhej do"))
+        assertEquals(VoiceCommand.CancelAction, VoiceCommandParser.parse("Mat bhejo"))
+    }
 }

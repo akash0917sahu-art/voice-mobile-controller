@@ -40,12 +40,45 @@ private data class CommandCategory(
 
 private val commandCategories = listOf(
     CommandCategory(
+        name = "Conversational Calling, WhatsApp & Info",
+        examples = listOf(
+            CommandExample(
+                title = "WhatsApp Message (Multi-turn or Direct)",
+                english = "Send a message to Suraj saying I am coming home",
+                hinglish = "Suraj bhai ko WhatsApp message bhejo",
+                hindi = "सूरज भाई को व्हाट्सएप मैसेज भेजो",
+                testPhrase = "Suraj bhai ko WhatsApp message bhejo"
+            ),
+            CommandExample(
+                title = "Smart Calling (with confirmation)",
+                english = "Call my brother",
+                hinglish = "Papa ko phone lagao / Suraj bhai ko call karo",
+                hindi = "पापा को फोन लगाओ",
+                testPhrase = "Papa ko phone lagao"
+            ),
+            CommandExample(
+                title = "Live Weather",
+                english = "What's the weather? / Weather in Delhi",
+                hinglish = "Mujhe weather batao / Delhi ka mausam batao",
+                hindi = "मुझे मौसम बताओ",
+                testPhrase = "Mujhe weather batao"
+            ),
+            CommandExample(
+                title = "Current Time",
+                english = "What's the time?",
+                hinglish = "Time kya hua hai? / Abhi kitne baje hain?",
+                hindi = "समय क्या हुआ है?",
+                testPhrase = "What's the time?"
+            )
+        )
+    ),
+    CommandCategory(
         name = "App Launching",
         examples = listOf(
             CommandExample(
                 title = "Open any installed app",
-                english = "open WhatsApp / launch YouTube",
-                hinglish = "YouTube kholo / WhatsApp chalu karo",
+                english = "Open WhatsApp / launch YouTube",
+                hinglish = "WhatsApp kholo / YouTube chalu karo",
                 hindi = "व्हाट्सएप खोलो / यूट्यूब खोलो",
                 testPhrase = "open Settings"
             )
@@ -111,7 +144,7 @@ private val commandCategories = listOf(
             CommandExample(
                 title = "Type Into Text Field",
                 english = "type hello world",
-                hinglish = "likho namaste dosto",
+                hinglish = "Likho, main 10 minute mein aa raha hoon",
                 hindi = "लिखो नमस्ते",
                 testPhrase = "type hello world"
             )
@@ -157,12 +190,12 @@ fun CommandsGuideScreen(
     ) {
         item {
             Text(
-                text = "Hindi, Hinglish & English Voice Guide",
+                text = "JARVIS Multilingual Voice Guide",
                 style = MaterialTheme.typography.headlineSmall
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Tap the play button on any example to test it immediately.",
+                text = "Speak in Hindi, English, or Hinglish — JARVIS detects your language automatically. Tap play to test any command.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -14,9 +14,13 @@ import com.voicemobile.controller.data.AppPreferences
 import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.data.UserSettings
 import com.voicemobile.controller.domain.model.CommandLogEntry
+import com.voicemobile.controller.domain.model.ConversationState
+import com.voicemobile.controller.domain.model.LanguageStyle
 import com.voicemobile.controller.domain.model.VoiceCommand
+import com.voicemobile.controller.domain.parser.ConversationManager
 import com.voicemobile.controller.domain.parser.VoiceCommandParser
 import com.voicemobile.controller.executor.DeviceActionExecutor
+import com.voicemobile.controller.executor.DeviceCallState
 import com.voicemobile.controller.executor.PrivilegedCommandBridge
 import com.voicemobile.controller.service.AccessibilityBridge
 import com.voicemobile.controller.service.VoiceForegroundService
@@ -38,7 +42,10 @@ data class PermissionStatus(
     val hasOverlayPermission: Boolean = false,
     val hasNotificationPermission: Boolean = true,
     val isBatteryOptimizationIgnored: Boolean = false,
-    val isSpeechAvailable: Boolean = true
+    val isSpeechAvailable: Boolean = true,
+    val hasContactsPermission: Boolean = false,
+    val hasCallPhonePermission: Boolean = false,
+    val hasPhoneStatePermission: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -47,12 +54,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = AppPreferences(appContext)
     private val privilegedBridge = PrivilegedCommandBridge()
     private val actionExecutor = DeviceActionExecutor(appContext, privilegedBridge)
+    private val conversationManager = ConversationManager(actionExecutor)
     private val logIdCounter = AtomicLong(1L)
 
     private lateinit var voiceListener: VoiceListenerManager
     private lateinit var ttsManager: TtsFeedbackManager
 
     val settings: StateFlow<UserSettings> = preferences.settings
+    val conversationState: StateFlow<ConversationState> = conversationManager.state
+    val lastDetectedLanguage: StateFlow<LanguageStyle> = conversationManager.lastDetectedLanguage
+    val callState: StateFlow<DeviceCallState> = actionExecutor.callStateMonitor.callState
 
     private val _permissions = MutableStateFlow(PermissionStatus())
     val permissions: StateFlow<PermissionStatus> = _permissions.asStateFlow()
@@ -96,6 +107,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         voiceListener.setLanguage(initialSettings.language)
         ttsManager.setLanguage(initialSettings.language)
         ttsManager.setEnabled(initialSettings.ttsEnabled)
+        ttsManager.setSpeechRate(initialSettings.ttsSpeechRate)
+        ttsManager.setSpeechVolume(initialSettings.ttsVolume)
 
         observeBridges()
         refreshPermissions()
@@ -118,18 +131,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshPermissions() {
-        val micGranted = ContextCompat.checkSelfPermission(
-            appContext,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-
+        val micGranted = hasPermission(Manifest.permission.RECORD_AUDIO)
         val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                appContext,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
+            hasPermission(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             true
+        }
+        val contactsGranted = hasPermission(Manifest.permission.READ_CONTACTS)
+        val callGranted = hasPermission(Manifest.permission.CALL_PHONE)
+        val phoneStateGranted = hasPermission(Manifest.permission.READ_PHONE_STATE)
+
+        if (phoneStateGranted) {
+            actionExecutor.callStateMonitor.startMonitoring()
         }
 
         val overlayGranted = Settings.canDrawOverlays(appContext)
@@ -143,8 +156,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             hasOverlayPermission = overlayGranted,
             hasNotificationPermission = notifGranted,
             isBatteryOptimizationIgnored = batteryIgnored,
-            isSpeechAvailable = voiceListener.isAvailable
+            isSpeechAvailable = voiceListener.isAvailable,
+            hasContactsPermission = contactsGranted,
+            hasCallPhonePermission = callGranted,
+            hasPhoneStatePermission = phoneStateGranted
         )
+    }
+
+    private fun hasPermission(permission: String): Boolean {
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            permission
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     fun toggleListening() {
@@ -194,6 +217,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ttsManager.setEnabled(enabled)
     }
 
+    fun setTtsSpeechRate(rate: Float) {
+        preferences.setTtsSpeechRate(rate)
+        ttsManager.setSpeechRate(rate)
+    }
+
+    fun setTtsVolume(volume: Float) {
+        preferences.setTtsVolume(volume)
+        ttsManager.setSpeechVolume(volume)
+    }
+
     fun setPrivilegedBridgeMode(mode: PrivilegedBridgeMode) {
         preferences.setPrivilegedBridgeMode(mode)
         _bridgeStatusMessage.value = null
@@ -215,6 +248,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return privilegedBridge.isBinaryLikelyPresent(mode)
     }
 
+    fun resetConversation() {
+        conversationManager.resetConversation()
+    }
+
     fun processCommand(rawInput: String) {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
@@ -231,20 +268,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _navigateToCommandsTab.value = true
             }
 
-            val result = actionExecutor.execute(command, settings.value.privilegedBridgeMode)
+            var announced = false
+            val result = conversationManager.handleUtterance(
+                rawTranscript = trimmed,
+                preferredLanguageOverride = settings.value.language.fixedResponseLanguage,
+                privilegedMode = settings.value.privilegedBridgeMode,
+                onAnnounce = { announcement, lang ->
+                    if (settings.value.ttsEnabled && announcement.isNotBlank()) {
+                        announced = true
+                        ttsManager.speak(announcement, lang, queueAdd = false)
+                    }
+                }
+            )
 
+            val langLabel = result.detectedLanguage.name.lowercase()
             val entry = CommandLogEntry(
                 id = logIdCounter.getAndIncrement(),
                 timestampMillis = System.currentTimeMillis(),
                 rawTranscript = trimmed,
-                parsedSummary = parsedSummary,
+                parsedSummary = "$parsedSummary • [$langLabel]",
                 success = result.success,
                 resultMessage = result.message
             )
             _logs.value = (listOf(entry) + _logs.value).take(60)
 
             if (settings.value.ttsEnabled && result.spokenFeedback.isNotBlank()) {
-                ttsManager.speak(result.spokenFeedback)
+                ttsManager.speak(
+                    text = result.spokenFeedback,
+                    languageStyle = result.detectedLanguage,
+                    queueAdd = announced
+                )
             }
         }
     }

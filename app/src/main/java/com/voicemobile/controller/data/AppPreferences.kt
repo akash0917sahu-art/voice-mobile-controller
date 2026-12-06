@@ -14,8 +14,10 @@ enum class PrivilegedBridgeMode {
 }
 
 data class UserSettings(
-    val language: VoiceLanguage = VoiceLanguage.HINGLISH_AUTO,
+    val language: VoiceLanguage = VoiceLanguage.AUTO_DETECT,
     val ttsEnabled: Boolean = true,
+    val ttsSpeechRate: Float = 1.0f,
+    val ttsVolume: Float = 1.0f,
     val continuousListenEnabled: Boolean = false,
     val privilegedBridgeMode: PrivilegedBridgeMode = PrivilegedBridgeMode.DISABLED
 )
@@ -38,6 +40,18 @@ class AppPreferences(context: Context) {
         _settings.value = _settings.value.copy(ttsEnabled = enabled)
     }
 
+    fun setTtsSpeechRate(rate: Float) {
+        val clamped = rate.coerceIn(0.75f, 1.5f)
+        prefs.edit().putFloat(KEY_TTS_RATE, clamped).apply()
+        _settings.value = _settings.value.copy(ttsSpeechRate = clamped)
+    }
+
+    fun setTtsVolume(volume: Float) {
+        val clamped = volume.coerceIn(0.2f, 1.0f)
+        prefs.edit().putFloat(KEY_TTS_VOLUME, clamped).apply()
+        _settings.value = _settings.value.copy(ttsVolume = clamped)
+    }
+
     fun setContinuousListenEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_CONTINUOUS_LISTEN, enabled).apply()
         _settings.value = _settings.value.copy(continuousListenEnabled = enabled)
@@ -53,9 +67,12 @@ class AppPreferences(context: Context) {
     }
 
     private fun loadSettings(): UserSettings {
-        val langName = prefs.getString(KEY_LANGUAGE, VoiceLanguage.HINGLISH_AUTO.name)
-        val language = VoiceLanguage.entries.firstOrNull { it.name == langName }
-            ?: VoiceLanguage.HINGLISH_AUTO
+        val langName = prefs.getString(KEY_LANGUAGE, VoiceLanguage.AUTO_DETECT.name)
+        val language = when (langName) {
+            "HINGLISH_AUTO" -> VoiceLanguage.AUTO_DETECT
+            else -> VoiceLanguage.entries.firstOrNull { it.name == langName }
+                ?: VoiceLanguage.AUTO_DETECT
+        }
 
         val modeName = prefs.getString(KEY_PRIVILEGED_MODE, PrivilegedBridgeMode.DISABLED.name)
         val bridgeMode = PrivilegedBridgeMode.entries.firstOrNull { it.name == modeName }
@@ -64,6 +81,8 @@ class AppPreferences(context: Context) {
         return UserSettings(
             language = language,
             ttsEnabled = prefs.getBoolean(KEY_TTS_ENABLED, true),
+            ttsSpeechRate = prefs.getFloat(KEY_TTS_RATE, 1.0f).coerceIn(0.75f, 1.5f),
+            ttsVolume = prefs.getFloat(KEY_TTS_VOLUME, 1.0f).coerceIn(0.2f, 1.0f),
             continuousListenEnabled = prefs.getBoolean(KEY_CONTINUOUS_LISTEN, false),
             privilegedBridgeMode = bridgeMode
         )
@@ -73,6 +92,8 @@ class AppPreferences(context: Context) {
         private const val PREFS_NAME = "voice_controller_prefs"
         private const val KEY_LANGUAGE = "voice_language"
         private const val KEY_TTS_ENABLED = "tts_enabled"
+        private const val KEY_TTS_RATE = "tts_speech_rate"
+        private const val KEY_TTS_VOLUME = "tts_volume"
         private const val KEY_CONTINUOUS_LISTEN = "continuous_listen"
         private const val KEY_PRIVILEGED_MODE = "privileged_bridge_mode"
     }

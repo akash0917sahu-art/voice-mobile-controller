@@ -17,6 +17,21 @@ sealed interface VoiceCommand {
 
     data class OpenSettings(val section: SettingsSection) : VoiceCommand
 
+    data class CallContact(val contactQuery: String) : VoiceCommand
+
+    data class SendWhatsAppMessage(
+        val contactQuery: String,
+        val messageText: String? = null
+    ) : VoiceCommand
+
+    data class GetWeather(val cityQuery: String? = null) : VoiceCommand
+
+    data object GetTime : VoiceCommand
+
+    data object ConfirmAction : VoiceCommand
+
+    data object CancelAction : VoiceCommand
+
     data object StopListening : VoiceCommand
 
     data object Help : VoiceCommand

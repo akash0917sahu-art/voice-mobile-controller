@@ -14,16 +14,20 @@ import java.util.Locale
 object VoiceCommandParser {
 
     private val politeWordsRegex = Regex(
-        pattern = """\b(please|kindly|hey|ok|okay|jarvis|assistant|zara|jara|bhai|yaar|ji)\b""",
+        pattern = """\b(please|kindly|hey|jarvis|assistant|zara|jara|bhai\s+please|yaar)\b""",
         option = RegexOption.IGNORE_CASE
     )
-    private val hindiPoliteRegex = Regex("""(कृपया|ज़रा|जरा|जी)""")
+    private val wakePrefixRegex = Regex(
+        pattern = """^(?:hey\s+|ok\s+|okay\s+)?jarvis[\s,:-]*""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val hindiPoliteRegex = Regex("""(कृपया|ज़रा|जरा|जार्विस|जी)""")
     private val trailingPunctuationRegex = Regex("""[\p{Punct}।]+$""")
     private val leadingPunctuationRegex = Regex("""^[\p{Punct}।]+""")
     private val whitespaceRegex = Regex("""\s+""")
 
     fun parse(rawInput: String): VoiceCommand {
-        val rawTrimmed = rawInput.trim()
+        val rawTrimmed = rawInput.trim().replace(wakePrefixRegex, "").trim()
         if (rawTrimmed.isEmpty()) {
             return VoiceCommand.Unknown("")
         }
@@ -36,7 +40,15 @@ object VoiceCommandParser {
             return VoiceCommand.Unknown(rawTrimmed)
         }
 
-        // 2. Stop listening / Help
+        // 2. Conversational confirmation / cancellation
+        if (isConfirmCommand(normalized)) {
+            return VoiceCommand.ConfirmAction
+        }
+        if (isCancelCommand(normalized)) {
+            return VoiceCommand.CancelAction
+        }
+
+        // 3. Stop listening / Help
         if (isStopListening(normalized)) {
             return VoiceCommand.StopListening
         }
@@ -44,25 +56,35 @@ object VoiceCommandParser {
             return VoiceCommand.Help
         }
 
-        // 3. Torch / Flashlight
+        // 4. Conversational Messaging & Calling (before generic OpenApp/Settings)
+        parseSendMessage(rawTrimmed, normalized)?.let { return it }
+        parseCallContact(normalized)?.let { return it }
+
+        // 5. Weather & Time queries
+        parseWeather(normalized)?.let { return it }
+        if (isTimeCommand(normalized)) {
+            return VoiceCommand.GetTime
+        }
+
+        // 6. Torch / Flashlight
         parseTorch(normalized)?.let { return it }
 
-        // 4. Volume controls
+        // 7. Volume controls
         parseVolume(normalized)?.let { return it }
 
-        // 5. Settings intents (before OpenApp so "wifi settings kholo" maps to Settings)
+        // 8. Settings intents (before OpenApp so "wifi settings kholo" maps to Settings)
         parseSettings(normalized)?.let { return it }
 
-        // 6. Global navigation & system actions
+        // 9. Global navigation & system actions
         parseNavigation(normalized)?.let { return it }
 
-        // 7. Scrolling
+        // 10. Scrolling
         parseScroll(normalized)?.let { return it }
 
-        // 8. Tap / Click target
+        // 11. Tap / Click target
         parseTap(normalized)?.let { return it }
 
-        // 9. Open App
+        // 12. Open App
         parseOpenApp(normalized)?.let { return it }
 
         return VoiceCommand.Unknown(rawTrimmed)
@@ -81,14 +103,29 @@ object VoiceCommandParser {
             null -> "Torch: TOGGLE"
         }
         is VoiceCommand.OpenSettings -> "Settings: ${command.section.name.lowercase()}"
+        is VoiceCommand.CallContact -> "Call: ${command.contactQuery}"
+        is VoiceCommand.SendWhatsAppMessage -> if (command.messageText.isNullOrBlank()) {
+            "WhatsApp message to: ${command.contactQuery}"
+        } else {
+            "WhatsApp to ${command.contactQuery}: \"${command.messageText}\""
+        }
+        is VoiceCommand.GetWeather -> if (command.cityQuery.isNullOrBlank()) {
+            "Weather check"
+        } else {
+            "Weather in ${command.cityQuery}"
+        }
+        VoiceCommand.GetTime -> "Current time"
+        VoiceCommand.ConfirmAction -> "Confirm"
+        VoiceCommand.CancelAction -> "Cancel"
         VoiceCommand.StopListening -> "Stop listening"
         VoiceCommand.Help -> "Show help"
-        is VoiceCommand.Unknown -> "Unrecognized command"
+        is VoiceCommand.Unknown -> "Conversational / Unrecognized"
     }
 
     private fun normalize(input: String): String {
         return input
             .lowercase(Locale.ROOT)
+            .replace(Regex("""[,।?!]+"""), " ")
             .replace(leadingPunctuationRegex, "")
             .replace(trailingPunctuationRegex, "")
             .replace(politeWordsRegex, " ")
@@ -99,12 +136,15 @@ object VoiceCommandParser {
 
     private fun parseTypeCommand(raw: String): VoiceCommand.TypeText? {
         val prefixPatterns = listOf(
-            Regex("""^(?:please\s+)?(?:type\s+text|type\s+karo|type|write|enter\s+text|input\s+text|likho|लिखो|टाइप\s+करो|टाइप)\s+(.+)$""", RegexOption.IGNORE_CASE)
+            Regex(
+                """^(?:please\s+)?(?:type\s+text|type\s+karo|type|write|enter\s+text|input\s+text|likho|लिखो|टाइप\s+करो|टाइप)[\s,:-]+(.+)$""",
+                RegexOption.IGNORE_CASE
+            )
         )
         for (pattern in prefixPatterns) {
             val match = pattern.find(raw)
             if (match != null) {
-                val payload = match.groupValues[1].trim()
+                val payload = match.groupValues[1].trim().trimEnd('.', '।')
                 if (payload.isNotEmpty()) {
                     return VoiceCommand.TypeText(payload)
                 }
@@ -112,12 +152,12 @@ object VoiceCommandParser {
         }
 
         val suffixPatterns = listOf(
-            Regex("""^(.+?)\s+(?:type\s+karo|likho|लिखो|टाइप\s+करो)$""", RegexOption.IGNORE_CASE)
+            Regex("""^(.+?)\s+(?:type\s+karo|likho|लिखो|टाइप\s+करो)[.।]?$""", RegexOption.IGNORE_CASE)
         )
         for (pattern in suffixPatterns) {
             val match = pattern.find(raw)
             if (match != null) {
-                val payload = match.groupValues[1].trim()
+                val payload = match.groupValues[1].trim().trimEnd('.', '।')
                 if (payload.isNotEmpty()) {
                     return VoiceCommand.TypeText(payload)
                 }
@@ -125,6 +165,161 @@ object VoiceCommandParser {
         }
 
         return null
+    }
+
+    private fun isConfirmCommand(text: String): Boolean {
+        return text in setOf(
+            "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "approved",
+            "send", "send it", "do it", "place call", "call now", "go ahead",
+            "haan", "ha", "haanji", "haanjee", "bhej do", "bhejo", "bhej", "kar do",
+            "laga do", "lagao", "thik hai", "theek hai", "sahi hai",
+            "हाँ", "हां", "भेज दो", "भेजो", "कर दो", "लगा दो", "ठीक है"
+        )
+    }
+
+    private fun isCancelCommand(text: String): Boolean {
+        return text in setOf(
+            "no", "nope", "nah", "cancel", "abort", "never mind", "nevermind",
+            "dont send", "don't send", "do not send", "stop it",
+            "nahi", "nahin", "mat bhejo", "mat karo", "cancel karo", "rehne do", "rahne do",
+            "नहीं", "मत भेजो", "मत करो", "रद्द करो", "कैंसल", "रहने दो"
+        )
+    }
+
+    private fun parseSendMessage(raw: String, normalized: String): VoiceCommand.SendWhatsAppMessage? {
+        // English with body: "Send a message to Suraj saying I am coming home"
+        val englishWithBody = listOf(
+            Regex(
+                """^(?:please\s+)?(?:send\s+(?:a\s+)?(?:whatsapp\s+)?message\s+to|whatsapp\s+(?:message\s+)?to|message)\s+(.+?)\s+(?:saying|that|with\s+text|message)\s+(.+)$""",
+                RegexOption.IGNORE_CASE
+            )
+        )
+        for (pattern in englishWithBody) {
+            pattern.find(raw)?.let { m ->
+                val contact = cleanContactQuery(m.groupValues[1])
+                val body = m.groupValues[2].trim().trimEnd('.', '।')
+                if (contact.isNotEmpty() && body.isNotEmpty()) {
+                    return VoiceCommand.SendWhatsAppMessage(contact, body)
+                }
+            }
+        }
+
+        // Hinglish/Hindi with body: "Suraj bhai ko message bhejo ki main ghar aa raha hoon"
+        val hindiWithBody = listOf(
+            Regex(
+                """^(.+?)\s+(?:ko|को)\s+(?:whatsapp\s+|व्हाट्सएप\s+)?(?:message|msg|मैसेज|संदेश)\s+(?:bhejo|bhej\s+do|karo|likho|भेजो|भेज\s+दो|करो)\s+(?:ki|that|कि)\s+(.+)$""",
+                RegexOption.IGNORE_CASE
+            )
+        )
+        for (pattern in hindiWithBody) {
+            pattern.find(raw)?.let { m ->
+                val contact = cleanContactQuery(m.groupValues[1])
+                val body = m.groupValues[2].trim().trimEnd('.', '।')
+                if (contact.isNotEmpty() && body.isNotEmpty()) {
+                    return VoiceCommand.SendWhatsAppMessage(contact, body)
+                }
+            }
+        }
+
+        // English without body: "Send a WhatsApp message to Suraj" / "Message Suraj"
+        val englishNoBody = listOf(
+            Regex("""^(?:send\s+(?:a\s+)?(?:whatsapp\s+)?message\s+to|whatsapp\s+(?:message\s+)?to|text|message)\s+(.+)$""")
+        )
+        for (pattern in englishNoBody) {
+            pattern.find(normalized)?.let { m ->
+                val contact = cleanContactQuery(m.groupValues[1])
+                if (contact.isNotEmpty()) {
+                    return VoiceCommand.SendWhatsAppMessage(contact, null)
+                }
+            }
+        }
+
+        // Hinglish/Hindi without body: "Suraj bhai ko WhatsApp message bhejo" / "Suraj ko message karo"
+        val hindiNoBody = listOf(
+            Regex("""^(.+?)\s+(?:ko|को)\s+(?:whatsapp\s+|व्हाट्सएप\s+)?(?:message|msg|मैसेज|संदेश)\s+(?:bhejo|bhej\s+do|karo|bhejna\s+hai|भेजो|भेज\s+दो|करो|भेजना\s+है)$"""),
+            Regex("""^(.+?)\s+(?:ko|को)\s+(?:whatsapp|व्हाट्सएप)\s+(?:karo|bhejo|करो|भेजो)$""")
+        )
+        for (pattern in hindiNoBody) {
+            pattern.find(normalized)?.let { m ->
+                val contact = cleanContactQuery(m.groupValues[1])
+                if (contact.isNotEmpty()) {
+                    return VoiceCommand.SendWhatsAppMessage(contact, null)
+                }
+            }
+        }
+
+        return null
+    }
+
+    private fun parseCallContact(text: String): VoiceCommand.CallContact? {
+        // Avoid matching "call settings" or similar if any
+        val englishPatterns = listOf(
+            Regex("""^(?:call|dial|phone|ring)\s+(?:to\s+)?(.+)$""")
+        )
+        for (pattern in englishPatterns) {
+            pattern.find(text)?.let { m ->
+                val contact = cleanContactQuery(m.groupValues[1])
+                if (contact.isNotEmpty()) return VoiceCommand.CallContact(contact)
+            }
+        }
+
+        val hindiPatterns = listOf(
+            Regex("""^(.+?)\s+(?:ko|को)\s+(?:call|phone|कॉल|फ़ोन|फोन)\s+(?:karo|lagao|laga\s+do|mila|milao|करो|लगाओ|लगा\s+दो|मिलाओ)$"""),
+            Regex("""^(?:call\s+karo|phone\s+lagao|कॉल\s+करो|फोन\s+लगाओ)\s+(.+?)(?:\s+(?:ko|को))?$""")
+        )
+        for (pattern in hindiPatterns) {
+            pattern.find(text)?.let { m ->
+                val contact = cleanContactQuery(m.groupValues[1])
+                if (contact.isNotEmpty()) return VoiceCommand.CallContact(contact)
+            }
+        }
+        return null
+    }
+
+    private fun parseWeather(text: String): VoiceCommand.GetWeather? {
+        val hasWeatherWord = containsAnyWord(text, "weather", "mausam", "मौसम", "temperature")
+        if (!hasWeatherWord) return null
+
+        val cityPatterns = listOf(
+            Regex("""^(.+?)\s+(?:ka|ki|ke|का|की|के)\s+(?:weather|mausam|मौसम).*$"""),
+            Regex("""^(?:weather|mausam|मौसम)\s+(?:in|of|for|at)\s+(.+)$""")
+        )
+        for (pattern in cityPatterns) {
+            pattern.find(text)?.let { m ->
+                val candidate = m.groupValues[1]
+                    .replace(Regex("""^(mujhe|aaj|today|abhi|tell\s+me|what\s+is|whats|what's|show|check|the)\s*"""), "")
+                    .trim()
+                if (candidate.isNotEmpty() &&
+                    candidate !in setOf("mujhe", "aaj", "today", "abhi", "tell me", "what is", "whats", "what's", "kaisa", "कैसा")
+                ) {
+                    return VoiceCommand.GetWeather(candidate)
+                }
+            }
+        }
+        return VoiceCommand.GetWeather(null)
+    }
+
+    private fun isTimeCommand(text: String): Boolean {
+        if (text in setOf(
+                "time", "what's the time", "whats the time", "what is the time",
+                "what time is it", "tell me the time", "current time",
+                "time kya hua", "time kya hua hai", "time batao", "abhi time kya hai",
+                "kitne baje", "kitne baje hain", "abhi kitne baje hain", "samay kya hua hai",
+                "समय क्या हुआ है", "कितने बजे हैं", "टाइम बताओ", "अभी कितने बजे हैं"
+            )
+        ) {
+            return true
+        }
+        val hasTimeWord = containsAnyWord(text, "time", "samay", "waqt", "baje", "समय", "वक्त", "बजे", "टाइम")
+        val hasQuestionOrVerb = containsAnyWord(text, "what", "whats", "what's", "tell", "batao", "kya", "kitne", "बताओ", "क्या", "कितने")
+        return hasTimeWord && hasQuestionOrVerb
+    }
+
+    private fun cleanContactQuery(raw: String): String {
+        return raw
+            .replace(Regex("""^(?:my|the)\s+""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""[\p{Punct}।]+$"""), "")
+            .trim()
     }
 
     private fun isStopListening(text: String): Boolean {
@@ -156,13 +351,6 @@ object VoiceCommandParser {
     }
 
     private fun parseTorch(text: String): VoiceCommand.Torch? {
-        val hasTorchWord = containsAnyWord(
-            text,
-            "torch", "flashlight", "flash", "light", "टॉर्च", "फ्लैश", "फ्लैशलाइट", "लाइट", "बत्ती"
-        )
-        if (!hasTorchWord) return null
-
-        // Avoid matching "display brightness" or "light mode" unless it's explicitly torch/flash/batti
         val explicitTorch = containsAnyWord(
             text,
             "torch", "flashlight", "flash", "टॉर्च", "फ्लैश", "फ्लैशलाइट", "बत्ती"

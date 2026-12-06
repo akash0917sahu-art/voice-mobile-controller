@@ -32,7 +32,7 @@ class VoiceListenerManager(
     private var speechRecognizer: SpeechRecognizer? = null
     private var continuousMode: Boolean = false
     private var pausedForTts: Boolean = false
-    private var currentLanguage: VoiceLanguage = VoiceLanguage.HINGLISH_AUTO
+    private var currentLanguage: VoiceLanguage = VoiceLanguage.AUTO_DETECT
 
     private val _state = MutableStateFlow(ListenerState.IDLE)
     val state: StateFlow<ListenerState> = _state.asStateFlow()

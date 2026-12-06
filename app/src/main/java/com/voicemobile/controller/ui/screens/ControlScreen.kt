@@ -15,11 +15,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,9 +32,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.voicemobile.controller.domain.model.CommandLogEntry
+import com.voicemobile.controller.domain.model.ConversationState
+import com.voicemobile.controller.domain.model.LanguageStyle
+import com.voicemobile.controller.executor.DeviceCallState
 import com.voicemobile.controller.ui.PermissionStatus
 import com.voicemobile.controller.ui.components.CommandLogSection
 import com.voicemobile.controller.ui.components.MicControlCard
@@ -48,10 +54,14 @@ fun ControlScreen(
     partialTranscript: String,
     lastParsedSummary: String?,
     listenerError: String?,
+    conversationState: ConversationState,
+    detectedLanguage: LanguageStyle,
+    callState: DeviceCallState,
     logs: List<CommandLogEntry>,
     onMicClick: () -> Unit,
     onContinuousToggle: (Boolean) -> Unit,
     onRequestMic: () -> Unit,
+    onRequestContactsAndCall: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
@@ -63,14 +73,14 @@ fun ControlScreen(
     val focusManager = LocalFocusManager.current
 
     val quickSamples = listOf(
+        "Mujhe weather batao",
+        "What's the time?",
+        "WhatsApp kholo",
         "scroll down",
         "volume badhao",
         "torch on",
-        "torch off",
         "Wi-Fi settings kholo",
-        "take screenshot",
-        "back jao",
-        "home jao"
+        "take screenshot"
     )
 
     LazyColumn(
@@ -82,10 +92,23 @@ fun ControlScreen(
             PermissionStatusSection(
                 status = permissions,
                 onRequestMic = onRequestMic,
+                onRequestContactsAndCall = onRequestContactsAndCall,
                 onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                 onOpenOverlaySettings = onOpenOverlaySettings,
                 onOpenBatterySettings = onOpenBatterySettings
             )
+        }
+
+        if (conversationState !is ConversationState.Idle || callState == DeviceCallState.OFFHOOK || callState == DeviceCallState.RINGING) {
+            item {
+                ActiveContextCard(
+                    conversationState = conversationState,
+                    detectedLanguage = detectedLanguage,
+                    callState = callState,
+                    onConfirm = { onSubmitTextCommand("yes") },
+                    onCancel = { onSubmitTextCommand("cancel") }
+                )
+            }
         }
 
         item {
@@ -115,10 +138,21 @@ fun ControlScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "Manual Command Tester",
-                        style = MaterialTheme.typography.titleMedium
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Manual Command Tester",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "Detected: ${detectedLanguage.name}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -130,8 +164,8 @@ fun ControlScreen(
                             onValueChange = { testInput = it },
                             modifier = Modifier.weight(1f),
                             singleLine = true,
-                            label = { Text("Type English, Hinglish, or Hindi command") },
-                            placeholder = { Text("e.g. YouTube kholo") },
+                            label = { Text("Speak or type Hindi, English, or Hinglish") },
+                            placeholder = { Text("e.g. Suraj bhai ko message bhejo") },
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(
                                 onSend = {
@@ -181,6 +215,84 @@ fun ControlScreen(
                 logs = logs,
                 onClearLogs = onClearLogs
             )
+        }
+    }
+}
+
+@Composable
+private fun ActiveContextCard(
+    conversationState: ConversationState,
+    detectedLanguage: LanguageStyle,
+    callState: DeviceCallState,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit
+) {
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "JARVIS Active Context (${detectedLanguage.name})",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            when (conversationState) {
+                is ConversationState.AwaitingMessageBody -> {
+                    Text(
+                        text = "WhatsApp chat for ${conversationState.contactName}: waiting for your message text.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedButton(onClick = onCancel) {
+                        Text("Cancel")
+                    }
+                }
+                is ConversationState.AwaitingSendConfirmation -> {
+                    Text(
+                        text = "Ready to send to ${conversationState.contactName}: \"${conversationState.messageText}\"",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onConfirm) {
+                            Text("Send Now")
+                        }
+                        OutlinedButton(onClick = onCancel) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+                is ConversationState.AwaitingCallConfirmation -> {
+                    Text(
+                        text = "Ready to call ${conversationState.contactName} (${conversationState.phoneNumber}). Confirm?",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onConfirm) {
+                            Text("Place Call")
+                        }
+                        OutlinedButton(onClick = onCancel) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+                ConversationState.Idle -> Unit
+            }
+
+            if (callState == DeviceCallState.OFFHOOK || callState == DeviceCallState.RINGING) {
+                Text(
+                    text = "Phone Call State: ${callState.name} (reported by TelephonyManager)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
     }
 }
