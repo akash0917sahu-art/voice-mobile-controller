@@ -209,7 +209,7 @@ object VoiceCommandParser {
             Regex("""^(?:yes|yeah|ok|okay|sure|haan|ha|haanji|हाँ|हां|ठीक\s+है)\s+"""),
             ""
         ).trim()
-        return withoutPrefix in prefixedConfirmPhrases
+        return withoutPrefix != text && withoutPrefix in prefixedConfirmPhrases
     }
 
     private fun isCancelCommand(text: String): Boolean {
