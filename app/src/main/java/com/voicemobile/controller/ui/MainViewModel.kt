@@ -23,6 +23,7 @@ import com.voicemobile.controller.domain.model.PipelineTrace
 import com.voicemobile.controller.domain.model.SafeAliasTarget
 import com.voicemobile.controller.domain.model.TaskRepeatRule
 import com.voicemobile.controller.domain.model.VoiceCommand
+import com.voicemobile.controller.domain.model.VoiceErrorLogEntry
 import com.voicemobile.controller.domain.parser.ConversationManager
 import com.voicemobile.controller.domain.parser.JarvisTask
 import com.voicemobile.controller.domain.parser.VoiceCommandParser
@@ -37,8 +38,10 @@ import com.voicemobile.controller.service.VoiceForegroundService
 import com.voicemobile.controller.voice.ListenerState
 import com.voicemobile.controller.voice.TtsFeedbackManager
 import com.voicemobile.controller.voice.TtsVoiceOption
+import com.voicemobile.controller.voice.VoiceErrorReport
 import com.voicemobile.controller.voice.VoiceLanguage
 import com.voicemobile.controller.voice.VoiceListenerManager
+import com.voicemobile.controller.voice.VoiceSessionStateMachine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -92,6 +95,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         defaultCityProvider = { settings.value.defaultCity }
     )
     private val logIdCounter = AtomicLong(1L)
+    private val errorLogIdCounter = AtomicLong(1L)
+    private val technicalErrorGate = VoiceSessionStateMachine()
 
     private var lastVoiceTranscript: String = ""
     private var lastVoiceTranscriptAtMillis: Long = 0L
@@ -117,6 +122,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _logs = MutableStateFlow<List<CommandLogEntry>>(emptyList())
     val logs: StateFlow<List<CommandLogEntry>> = _logs.asStateFlow()
+
+    private val _technicalErrors = MutableStateFlow<List<VoiceErrorLogEntry>>(emptyList())
+    val technicalErrors: StateFlow<List<VoiceErrorLogEntry>> = _technicalErrors.asStateFlow()
 
     private val _diagnostics = MutableStateFlow(SystemDiagnosticsSnapshot())
     val diagnostics: StateFlow<SystemDiagnosticsSnapshot> = _diagnostics.asStateFlow()
@@ -168,9 +176,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onTranscriptFinalized = { transcript ->
                 processCommand(transcript, fromVoiceInput = true)
             },
-            onEmptyOrFailed = { errorMsg ->
-                handleEmptyOrFailedVoice(errorMsg)
-            }
+            onVoiceError = { report ->
+                handleVoiceError(report)
+            },
+            onPermissionRequired = {
+                _permissionRequestNeeded.value = "RECORD_AUDIO"
+            },
+            isInternetAvailable = { actionExecutor.isInternetAvailable() }
         )
 
         listenerState = voiceListener.state
@@ -290,7 +302,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleListening() {
         refreshPermissions()
-        if (!_permissions.value.hasMicPermission) return
+        if (!_permissions.value.hasMicPermission) {
+            _permissionRequestNeeded.value = "RECORD_AUDIO"
+            handleVoiceError(technicalErrorGate.buildPermissionDeniedReport())
+            return
+        }
 
         if (ttsManager.isSpeaking.value) {
             ttsManager.stop()
@@ -514,40 +530,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun handleEmptyOrFailedVoice(errorMessage: String) {
+    private fun handleVoiceError(report: VoiceErrorReport) {
         val lang = settings.value.language.fixedResponseLanguage ?: LanguageStyle.HINGLISH
         val partial = partialTranscript.value.trim()
-        _lastParsedSummary.value = "Voice input failed"
+        _lastParsedSummary.value = report.title
         _debugSnapshot.value = CommandDebugSnapshot(
-            recognizedText = partial.ifBlank { "(empty speech)" },
+            recognizedText = partial.ifBlank { "(none)" },
             detectedLanguage = lang.name,
-            detectedIntent = "VoiceRecognitionFailed",
+            detectedIntent = "VoiceError:${report.category.name}",
             selectedApp = "—",
             selectedContact = "—",
-            actionExecuted = "SpeechToText",
-            executionResult = "FAILED",
-            errorDetails = errorMessage,
+            actionExecuted = "SpeechRecognition",
+            executionResult = "STANDBY (${report.title})",
+            errorDetails = report.message,
             aiStatus = currentAiStatusLabel(),
             ttsStatus = ttsManager.ttsStatus.value
         )
 
-        val entry = CommandLogEntry(
-            id = logIdCounter.getAndIncrement(),
-            timestampMillis = System.currentTimeMillis(),
-            rawTranscript = partial.ifBlank { "[Mic Input Failed / Empty]" },
-            parsedSummary = "Voice Input • [${lang.name.lowercase()}]",
-            success = false,
-            resultMessage = errorMessage,
-            verified = false
-        )
-        val updatedLogs = (listOf(entry) + _logs.value).take(60)
-        _logs.value = updatedLogs
-        preferences.saveHistoryIfAllowed(updatedLogs)
-        rebuildDiagnostics()
-
-        if (settings.value.ttsEnabled) {
-            ttsManager.speak(errorMessage, lang, queueAdd = false)
+        // Store technical voice/audio errors strictly in technical error telemetry (never pollute Command History)
+        if (technicalErrorGate.shouldRecordTechnicalError(report.category, report.errorCode)) {
+            val errorEntry = VoiceErrorLogEntry(
+                id = errorLogIdCounter.getAndIncrement(),
+                timestampMillis = System.currentTimeMillis(),
+                category = report.category.displayLabel,
+                errorCode = report.errorCode,
+                title = report.title,
+                details = report.message,
+                suggestion = report.suggestion
+            )
+            _technicalErrors.value = (listOf(errorEntry) + _technicalErrors.value).take(40)
         }
+        rebuildDiagnostics()
+    }
+
+    fun clearTechnicalErrors() {
+        _technicalErrors.value = emptyList()
     }
 
     fun retryLastCommand() {

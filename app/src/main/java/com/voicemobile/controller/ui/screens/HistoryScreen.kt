@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -38,8 +39,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.voicemobile.controller.domain.model.CommandLogEntry
+import com.voicemobile.controller.domain.model.VoiceErrorLogEntry
 import com.voicemobile.controller.ui.components.CommandLogItemCard
 import com.voicemobile.controller.ui.components.GlassCard
+import com.voicemobile.controller.ui.components.SciFiStatusBadge
 import com.voicemobile.controller.ui.theme.JarvisTheme
 import com.voicemobile.controller.ui.theme.StatusAmber
 import com.voicemobile.controller.ui.theme.StatusGreen
@@ -52,13 +55,16 @@ private enum class HistoryFilter(val label: String) {
     ALL("All"),
     VERIFIED("Verified"),
     ATTENTION("Pending / Info"),
-    FAILED("Failed")
+    FAILED("Failed"),
+    VOICE_ERRORS("Voice Errors")
 }
 
 @Composable
 fun HistoryScreen(
     logs: List<CommandLogEntry>,
+    technicalErrors: List<VoiceErrorLogEntry> = emptyList(),
     onClearLogs: () -> Unit,
+    onClearTechnicalErrors: () -> Unit = {},
     onRerunCommand: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -71,7 +77,7 @@ fun HistoryScreen(
     val pendingCount = remember(logs) { logs.count { it.success && !it.verified } }
     val failedCount = remember(logs) { logs.count { !it.success } }
 
-    val filteredLogs = remember(logs, searchQuery, selectedFilter) {
+        val filteredLogs = remember(logs, searchQuery, selectedFilter) {
         val q = searchQuery.trim().lowercase(Locale.getDefault())
         logs.filter { entry ->
             val matchesFilter = when (selectedFilter) {
@@ -79,12 +85,24 @@ fun HistoryScreen(
                 HistoryFilter.VERIFIED -> entry.success && entry.verified
                 HistoryFilter.ATTENTION -> entry.success && !entry.verified
                 HistoryFilter.FAILED -> !entry.success
+                HistoryFilter.VOICE_ERRORS -> false
             }
             val matchesQuery = q.isEmpty() ||
                 entry.rawTranscript.lowercase(Locale.getDefault()).contains(q) ||
                 entry.parsedSummary.lowercase(Locale.getDefault()).contains(q) ||
                 entry.resultMessage.lowercase(Locale.getDefault()).contains(q)
             matchesFilter && matchesQuery
+        }
+    }
+
+    val filteredErrors = remember(technicalErrors, searchQuery) {
+        val q = searchQuery.trim().lowercase(Locale.getDefault())
+        if (q.isEmpty()) technicalErrors else {
+            technicalErrors.filter { err ->
+                err.title.lowercase(Locale.getDefault()).contains(q) ||
+                    err.details.lowercase(Locale.getDefault()).contains(q) ||
+                    err.category.lowercase(Locale.getDefault()).contains(q)
+            }
         }
     }
 
@@ -201,37 +219,157 @@ fun HistoryScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 HistoryFilter.entries.forEach { filter ->
+                    val label = if (filter == HistoryFilter.VOICE_ERRORS && technicalErrors.isNotEmpty()) {
+                        "${filter.label} (${technicalErrors.size})"
+                    } else {
+                        filter.label
+                    }
                     FilterChip(
                         selected = selectedFilter == filter,
                         onClick = { selectedFilter = filter },
-                        label = { Text(filter.label) }
+                        label = { Text(label) }
                     )
                 }
             }
         }
 
-        if (filteredLogs.isEmpty()) {
-            item {
-                GlassCard(contentPadding = PaddingValues(20.dp)) {
-                    Text(
-                        text = if (logs.isEmpty()) {
-                            "No commands recorded yet. Use the Home AI Core or AI Chat screen to speak or run a command."
-                        } else {
-                            "No history entries match your current search or filter."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+        if (selectedFilter == HistoryFilter.VOICE_ERRORS) {
+            if (filteredErrors.isEmpty()) {
+                item {
+                    GlassCard(contentPadding = PaddingValues(20.dp)) {
+                        Text(
+                            text = "No technical voice/microphone errors recorded.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Technical Voice Telemetry (Separate from Commands)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = StatusAmber,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        OutlinedButton(
+                            onClick = onClearTechnicalErrors,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("Clear Errors")
+                        }
+                    }
+                }
+                items(filteredErrors, key = { "err_${it.id}" }) { err ->
+                    VoiceErrorLogCard(
+                        entry = err,
+                        formattedTime = timeFormatter.format(Date(err.timestampMillis))
                     )
                 }
             }
         } else {
-            items(filteredLogs, key = { it.id }) { entry ->
-                CommandLogItemCard(
-                    entry = entry,
-                    formattedTime = timeFormatter.format(Date(entry.timestampMillis)),
-                    onRerunCommand = onRerunCommand
-                )
+            if (selectedFilter == HistoryFilter.ALL && technicalErrors.isNotEmpty()) {
+                item {
+                    GlassCard(
+                        glowAccent = StatusAmber,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        onClick = { selectedFilter = HistoryFilter.VOICE_ERRORS }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${technicalErrors.size} voice/mic error(s) logged separately",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusAmber,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Inspect",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = jarvisColors.cyanGlow,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
             }
+
+            if (filteredLogs.isEmpty()) {
+                item {
+                    GlassCard(contentPadding = PaddingValues(20.dp)) {
+                        Text(
+                            text = if (logs.isEmpty()) {
+                                "No commands recorded yet. Use the Home AI Core or AI Chat screen to speak or run a command."
+                            } else {
+                                "No history entries match your current search or filter."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                items(filteredLogs, key = { it.id }) { entry ->
+                    CommandLogItemCard(
+                        entry = entry,
+                        formattedTime = timeFormatter.format(Date(entry.timestampMillis)),
+                        onRerunCommand = onRerunCommand
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceErrorLogCard(
+    entry: VoiceErrorLogEntry,
+    formattedTime: String
+) {
+    GlassCard(glowAccent = StatusRed, cornerRadius = 14.dp, contentPadding = PaddingValues(14.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = StatusRed,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = entry.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                SciFiStatusBadge(label = entry.category, dotColor = StatusAmber)
+            }
+            Text(
+                text = entry.details,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "$formattedTime • Fix: ${entry.suggestion}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

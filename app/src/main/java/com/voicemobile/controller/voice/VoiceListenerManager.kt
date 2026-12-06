@@ -1,17 +1,23 @@
 package com.voicemobile.controller.voice
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.util.Locale
 
 enum class ListenerState {
     IDLE,
@@ -20,26 +26,32 @@ enum class ListenerState {
 }
 
 /**
- * Reliable Android [SpeechRecognizer] controller on the main looper:
- * - Supports single-shot, continuous listening, and TTS pause/resume coordination
- * - Falls back cleanly if partial results were captured before an OEM empty final result
- * - Recovers from wedged recognizer instances (`ERROR_CLIENT`, `ERROR_RECOGNIZER_BUSY`)
- * - Surfaces clear Hindi/English errors for empty input, timeouts, network, and language issues
+ * Hardened Android [SpeechRecognizer] engine running strictly on the main looper:
+ * - Pre-checks RECORD_AUDIO permission & active RecognitionService availability
+ * - Uses strict session tokens so stale Binder callbacks from torn-down sessions
+ *   can never fire delayed ERROR_CLIENT events into newer states
+ * - Always tears down and recreates SpeechRecognizer cleanly with a short unbind
+ *   cooldown instead of reusing wedged instances
+ * - Supports Hindi, English, and Hinglish + WebView/OEM minimal intent fallback
+ * - Separates technical voice errors from normal user command history and prevents loops
  */
 class VoiceListenerManager(
     context: Context,
     private val onTranscriptFinalized: (String) -> Unit,
-    private val onEmptyOrFailed: (String) -> Unit = {}
+    private val onVoiceError: (VoiceErrorReport) -> Unit = {},
+    private val onPermissionRequired: () -> Unit = {},
+    private val isInternetAvailable: () -> Boolean = { checkConnectivity(context.applicationContext) }
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val stateMachine = VoiceSessionStateMachine()
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var continuousMode: Boolean = false
     private var pausedForTts: Boolean = false
     private var currentLanguage: VoiceLanguage = VoiceLanguage.AUTO_DETECT
-    private var useMinimalIntentFallback: Boolean = false
-    private var sessionActive: Boolean = false
+    private var needsUnbindCooldown: Boolean = false
+    private var pendingStartRunnable: Runnable? = null
 
     private val _state = MutableStateFlow(ListenerState.IDLE)
     val state: StateFlow<ListenerState> = _state.asStateFlow()
@@ -54,17 +66,18 @@ class VoiceListenerManager(
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     val isAvailable: Boolean
-        get() = SpeechRecognizer.isRecognitionAvailable(appContext)
+        get() = checkRecognitionServiceAvailable()
 
     private val restartRunnable = Runnable {
         if (continuousMode && !pausedForTts && _state.value == ListenerState.IDLE) {
-            startListeningInternal()
+            val token = stateMachine.beginInternalRestart()
+            prepareAndStartRecognizer(token)
         }
     }
 
     fun setLanguage(language: VoiceLanguage) {
         currentLanguage = language
-        useMinimalIntentFallback = false
+        stateMachine.minimalFallbackPreferred = false
     }
 
     fun setContinuousMode(enabled: Boolean) {
@@ -78,7 +91,16 @@ class VoiceListenerManager(
         mainHandler.post {
             _errorMessage.value = null
             pausedForTts = false
-            startListeningInternal()
+            if (!hasMicPermission()) {
+                handlePermissionMissing()
+                return@post
+            }
+            if (!checkRecognitionServiceAvailable()) {
+                handleServiceUnavailable()
+                return@post
+            }
+            val token = stateMachine.beginUserStartAttempt() ?: return@post
+            prepareAndStartRecognizer(token)
         }
     }
 
@@ -86,13 +108,9 @@ class VoiceListenerManager(
         mainHandler.post {
             continuousMode = false
             pausedForTts = false
-            sessionActive = false
-            mainHandler.removeCallbacks(restartRunnable)
-            try {
-                speechRecognizer?.stopListening()
-                speechRecognizer?.cancel()
-            } catch (_: Exception) {
-            }
+            stateMachine.invalidateSession()
+            cancelScheduledStartAndRestart()
+            releaseRecognizer()
             _state.value = ListenerState.IDLE
             _rmsDb.value = 0f
         }
@@ -102,13 +120,10 @@ class VoiceListenerManager(
         mainHandler.post {
             if (!continuousMode && _state.value == ListenerState.IDLE) return@post
             pausedForTts = true
-            mainHandler.removeCallbacks(restartRunnable)
-            if (_state.value != ListenerState.IDLE) {
-                sessionActive = false
-                try {
-                    speechRecognizer?.cancel()
-                } catch (_: Exception) {
-                }
+            stateMachine.invalidateSession()
+            cancelScheduledStartAndRestart()
+            if (_state.value != ListenerState.IDLE || speechRecognizer != null) {
+                releaseRecognizer()
                 _state.value = ListenerState.IDLE
                 _rmsDb.value = 0f
             }
@@ -120,7 +135,7 @@ class VoiceListenerManager(
             if (!pausedForTts) return@post
             pausedForTts = false
             if (continuousMode && _state.value == ListenerState.IDLE) {
-                scheduleRestart(350L)
+                scheduleRestart(450L)
             }
         }
     }
@@ -128,213 +143,317 @@ class VoiceListenerManager(
     fun destroy() {
         mainHandler.post {
             continuousMode = false
-            sessionActive = false
-            mainHandler.removeCallbacks(restartRunnable)
+            pausedForTts = false
+            stateMachine.invalidateSession()
+            cancelScheduledStartAndRestart()
             releaseRecognizer()
             _state.value = ListenerState.IDLE
         }
+    }
+
+    private fun cancelScheduledStartAndRestart() {
+        mainHandler.removeCallbacks(restartRunnable)
+        pendingStartRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingStartRunnable = null
+    }
+
+    private fun hasMicPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun checkRecognitionServiceAvailable(): Boolean {
+        if (SpeechRecognizer.isRecognitionAvailable(appContext)) return true
+        val services = appContext.packageManager.queryIntentServices(
+            Intent(RecognitionService.SERVICE_INTERFACE),
+            0
+        )
+        if (services.isNotEmpty()) return true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun handlePermissionMissing() {
+        continuousMode = false
+        stateMachine.invalidateSession()
+        cancelScheduledStartAndRestart()
+        releaseRecognizer()
+        _state.value = ListenerState.IDLE
+        _rmsDb.value = 0f
+        val report = stateMachine.buildPermissionDeniedReport()
+        _errorMessage.value = report.message
+        onPermissionRequired()
+        onVoiceError(report)
+    }
+
+    private fun handleServiceUnavailable() {
+        continuousMode = false
+        stateMachine.invalidateSession()
+        cancelScheduledStartAndRestart()
+        releaseRecognizer()
+        _state.value = ListenerState.IDLE
+        _rmsDb.value = 0f
+        val report = stateMachine.buildServiceUnavailableReport()
+        _errorMessage.value = report.message
+        onVoiceError(report)
     }
 
     private fun releaseRecognizer() {
+        val existing = speechRecognizer ?: return
+        speechRecognizer = null
+        needsUnbindCooldown = true
         try {
-            speechRecognizer?.cancel()
-            speechRecognizer?.destroy()
+            existing.destroy()
         } catch (_: Exception) {
         }
-        speechRecognizer = null
     }
 
     private fun buildRecognizerIntent(): Intent {
+        val minimal = stateMachine.minimalFallbackPreferred
+        val tag = stateMachine.selectRecognitionTag(currentLanguage, minimal)
         return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            val tag = if (useMinimalIntentFallback) {
-                Locale.getDefault().toLanguageTag()
-            } else {
-                currentLanguage.speechTag
-            }
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, tag)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, tag)
-            if (!useMinimalIntentFallback &&
-                (currentLanguage == VoiceLanguage.AUTO_DETECT || currentLanguage == VoiceLanguage.HINGLISH)
-            ) {
-                putExtra(
-                    "android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES",
-                    arrayOf("hi-IN", "en-IN", "en-US")
-                )
-            }
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
+            if (!minimal) {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, tag)
+                if (currentLanguage == VoiceLanguage.AUTO_DETECT || currentLanguage == VoiceLanguage.HINGLISH) {
+                    putExtra(
+                        "android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES",
+                        arrayOf("hi-IN", "en-IN", "en-US")
+                    )
+                }
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)
+            }
         }
     }
 
-    private fun startListeningInternal() {
-        if (!isAvailable) {
-            val msg = "स्पीच रिकग्निशन सेवा इस फ़ोन में उपलब्ध नहीं है (SpeechRecognizer unavailable)."
-            _errorMessage.value = msg
-            _state.value = ListenerState.IDLE
-            continuousMode = false
-            onEmptyOrFailed(msg)
+    private fun prepareAndStartRecognizer(token: Long, extraCooldownMs: Long = 0L) {
+        cancelScheduledStartAndRestart()
+
+        // Always tear down any prior recognizer cleanly so we never reuse a wedged binder
+        val hadActive = speechRecognizer != null
+        if (hadActive) {
+            releaseRecognizer()
+        }
+
+        val delayMs = maxOf(extraCooldownMs, if (needsUnbindCooldown) 160L else 0L)
+        if (delayMs > 0L) {
+            _state.value = ListenerState.PROCESSING
+            val runnable = Runnable {
+                pendingStartRunnable = null
+                if (stateMachine.isTokenActive(token)) {
+                    createAndStartInternal(token)
+                }
+            }
+            pendingStartRunnable = runnable
+            mainHandler.postDelayed(runnable, delayMs)
+        } else {
+            createAndStartInternal(token)
+        }
+    }
+
+    private fun createRecognizerInstance(): SpeechRecognizer {
+        val online = isInternetAvailable()
+        if (!online &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)
+        ) {
+            return SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext)
+        }
+        return SpeechRecognizer.createSpeechRecognizer(appContext)
+    }
+
+    private fun createAndStartInternal(token: Long) {
+        if (!stateMachine.isTokenActive(token)) return
+        if (!hasMicPermission()) {
+            handlePermissionMissing()
+            return
+        }
+        if (!checkRecognitionServiceAvailable()) {
+            handleServiceUnavailable()
             return
         }
 
-        mainHandler.removeCallbacks(restartRunnable)
-        // Cancel any lingering session before starting cleanly
-        if (sessionActive) {
-            try {
-                speechRecognizer?.cancel()
-            } catch (_: Exception) {
-            }
-        }
-        ensureRecognizer()
-
+        needsUnbindCooldown = false
         try {
+            val recognizer = createRecognizerInstance()
+            speechRecognizer = recognizer
+            recognizer.setRecognitionListener(createListener(token))
             _partialText.value = ""
-            sessionActive = true
             _state.value = ListenerState.LISTENING
-            speechRecognizer?.startListening(buildRecognizerIntent())
+            recognizer.startListening(buildRecognizerIntent())
         } catch (_: SecurityException) {
-            sessionActive = false
-            val msg = "माइक्रोफ़ोन अनुमति आवश्यक है (Microphone permission required)."
-            _errorMessage.value = msg
-            _state.value = ListenerState.IDLE
-            continuousMode = false
-            onEmptyOrFailed(msg)
+            handlePermissionMissing()
         } catch (e: Exception) {
-            sessionActive = false
             releaseRecognizer()
-            val msg = e.message ?: "स्पीच रिकग्नाइज़र शुरू नहीं हो सका (Failed to start recognizer)."
-            _errorMessage.value = msg
             _state.value = ListenerState.IDLE
-            if (continuousMode) scheduleRestart(1200L) else onEmptyOrFailed(msg)
+            _rmsDb.value = 0f
+            val report = VoiceErrorReport(
+                category = VoiceErrorCategory.CLIENT_RESET,
+                errorCode = VoiceSessionStateMachine.ERR_CLIENT,
+                title = "Speech Initialization Failed",
+                message = e.message ?: "स्पीच इंजन शुरू नहीं हो सका, कृपया दोबारा माइक दबाएँ।",
+                suggestion = "Verify Microphone permission & Google Speech Services are enabled.",
+                isFatal = false
+            )
+            if (stateMachine.canAutoRecoverSingleShot(report.category) && !continuousMode) {
+                val retryToken = stateMachine.beginInternalRestart()
+                prepareAndStartRecognizer(retryToken, extraCooldownMs = 300L)
+                return
+            }
+            _errorMessage.value = report.message
+            onVoiceError(report)
         }
     }
 
-    private fun ensureRecognizer() {
-        if (speechRecognizer != null) return
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {
-                    _errorMessage.value = null
-                    _state.value = ListenerState.LISTENING
-                }
-
-                override fun onBeginningOfSpeech() {
-                    _state.value = ListenerState.LISTENING
-                }
-
-                override fun onRmsChanged(rmsdB: Float) {
-                    _rmsDb.value = rmsdB.coerceIn(0f, 12f)
-                }
-
-                override fun onBufferReceived(buffer: ByteArray?) = Unit
-
-                override fun onEndOfSpeech() {
-                    _state.value = ListenerState.PROCESSING
-                    _rmsDb.value = 0f
-                }
-
-                override fun onError(error: Int) {
-                    sessionActive = false
-                    _state.value = ListenerState.IDLE
-                    _rmsDb.value = 0f
-
-                    // Recover valid partial result if Android STT emitted partial text right before NO_MATCH
-                    val salvagedPartial = _partialText.value.trim()
-                    if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
-                        salvagedPartial.isNotEmpty()
-                    ) {
-                        _partialText.value = ""
-                        onTranscriptFinalized(salvagedPartial)
-                        if (continuousMode && !pausedForTts) {
-                            scheduleRestart(550L)
-                        }
-                        return
-                    }
-
-                    // Auto-retry once with minimal intent if language extra failed on this OEM
-                    if (!useMinimalIntentFallback &&
-                        (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
-                            error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)
-                    ) {
-                        useMinimalIntentFallback = true
-                        releaseRecognizer()
-                        mainHandler.postDelayed({ startListeningInternal() }, 200L)
-                        return
-                    }
-
-                    // Recreate wedged recognizer cleanly
-                    if (error == SpeechRecognizer.ERROR_CLIENT ||
-                        error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
-                        error == SpeechRecognizer.ERROR_AUDIO
-                    ) {
-                        releaseRecognizer()
-                    }
-
-                    val fatal = error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
-                    val transientNoMatch = error == SpeechRecognizer.ERROR_NO_MATCH ||
-                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-
-                    val mapped = mapErrorMessage(error)
-                    if (!continuousMode || !transientNoMatch) {
-                        _errorMessage.value = mapped
-                    }
-
-                    if (!continuousMode && !pausedForTts) {
-                        onEmptyOrFailed(mapped)
-                    }
-
-                    if (fatal) {
-                        continuousMode = false
-                        return
-                    }
-
-                    if (continuousMode && !pausedForTts) {
-                        val delay = when (error) {
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1100L
-                            SpeechRecognizer.ERROR_NO_MATCH,
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 1400L
-                            else -> 800L
-                        }
-                        scheduleRestart(delay)
-                    }
-                }
-
-                override fun onResults(results: Bundle?) {
-                    sessionActive = false
-                    _state.value = ListenerState.IDLE
-                    _rmsDb.value = 0f
-                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val best = matches?.firstOrNull()?.trim().orEmpty()
-                        .ifEmpty { _partialText.value.trim() }
-
-                    _partialText.value = best
-                    if (best.isNotEmpty()) {
-                        onTranscriptFinalized(best)
-                    } else if (!continuousMode && !pausedForTts) {
-                        val emptyMsg = "कोई आवाज़ पहचान में नहीं आई, कृपया दोबारा बोलें (Empty voice input)."
-                        _errorMessage.value = emptyMsg
-                        onEmptyOrFailed(emptyMsg)
-                    }
-
-                    if (continuousMode && !pausedForTts) {
-                        scheduleRestart(550L)
-                    }
-                }
-
-                override fun onPartialResults(partialResults: Bundle?) {
-                    val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val partial = matches?.firstOrNull()?.trim().orEmpty()
-                    if (partial.isNotEmpty()) {
-                        _partialText.value = partial
-                    }
-                }
-
-                override fun onEvent(eventType: Int, params: Bundle?) = Unit
-            })
+    private fun createListener(token: Long): RecognitionListener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            if (!stateMachine.isTokenActive(token)) return
+            stateMachine.onReadyForSpeech()
+            _errorMessage.value = null
+            _state.value = ListenerState.LISTENING
         }
+
+        override fun onBeginningOfSpeech() {
+            if (!stateMachine.isTokenActive(token)) return
+            _state.value = ListenerState.LISTENING
+        }
+
+        override fun onRmsChanged(rmsdB: Float) {
+            if (!stateMachine.isTokenActive(token)) return
+            _rmsDb.value = rmsdB.coerceIn(0f, 12f)
+        }
+
+        override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+        override fun onEndOfSpeech() {
+            if (!stateMachine.isTokenActive(token)) return
+            _state.value = ListenerState.PROCESSING
+            _rmsDb.value = 0f
+        }
+
+        override fun onError(error: Int) {
+            // Critically ignore delayed binder callbacks from previous cancelled/destroyed sessions
+            if (!stateMachine.isTokenActive(token)) return
+
+            stateMachine.invalidateSession()
+            releaseRecognizer()
+            _state.value = ListenerState.IDLE
+            _rmsDb.value = 0f
+
+            // Salvage partial transcript ONLY on silence/no-match if meaningful words were already heard
+            val salvagedPartial = _partialText.value.trim()
+            if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+                salvagedPartial.isNotEmpty()
+            ) {
+                _partialText.value = ""
+                if (stateMachine.acceptTranscript(salvagedPartial)) {
+                    stateMachine.onSuccessfulResult()
+                    onTranscriptFinalized(salvagedPartial)
+                }
+                if (continuousMode && !pausedForTts) {
+                    scheduleRestart(600L)
+                }
+                return
+            }
+
+            val online = isInternetAvailable()
+            val report = stateMachine.classifySpeechError(error, online)
+
+            // Silent single-shot auto-recovery once for recoverable CLIENT/BUSY/LANGUAGE init glitches
+            if (!continuousMode && !pausedForTts && stateMachine.canAutoRecoverSingleShot(report.category)) {
+                val retryToken = stateMachine.beginInternalRestart()
+                prepareAndStartRecognizer(retryToken, extraCooldownMs = 300L)
+                return
+            }
+
+            if (report.isFatal) {
+                continuousMode = false
+                _errorMessage.value = report.message
+                if (report.category == VoiceErrorCategory.PERMISSION) {
+                    onPermissionRequired()
+                }
+                onVoiceError(report)
+                return
+            }
+
+            if (!continuousMode) {
+                if (!pausedForTts) {
+                    _errorMessage.value = report.message
+                    onVoiceError(report)
+                }
+                return
+            }
+
+            // Continuous mode: enforce anti-loop backoff and offline/cap guards
+            if (pausedForTts) return
+            val backoffMs = stateMachine.nextContinuousRestartDelayMs(report.category, online)
+            if (backoffMs == null) {
+                continuousMode = false
+                _errorMessage.value = report.message
+                onVoiceError(report)
+            } else {
+                // Surface network/client errors visually without flooding normal command history
+                if (report.category != VoiceErrorCategory.NO_MATCH &&
+                    report.category != VoiceErrorCategory.TIMEOUT
+                ) {
+                    _errorMessage.value = report.message
+                    onVoiceError(report)
+                }
+                scheduleRestart(backoffMs)
+            }
+        }
+
+        override fun onResults(results: Bundle?) {
+            if (!stateMachine.isTokenActive(token)) return
+
+            stateMachine.invalidateSession()
+            releaseRecognizer()
+            _state.value = ListenerState.IDLE
+            _rmsDb.value = 0f
+
+            val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            val best = matches?.firstOrNull()?.trim().orEmpty()
+                .ifEmpty { _partialText.value.trim() }
+
+            _partialText.value = best
+            if (best.isNotBlank()) {
+                if (stateMachine.acceptTranscript(best)) {
+                    stateMachine.onSuccessfulResult()
+                    onTranscriptFinalized(best)
+                }
+            } else if (!continuousMode && !pausedForTts) {
+                val emptyReport = stateMachine.buildEmptyResultReport()
+                _errorMessage.value = emptyReport.message
+                onVoiceError(emptyReport)
+            }
+
+            if (continuousMode && !pausedForTts) {
+                scheduleRestart(600L)
+            }
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            if (!stateMachine.isTokenActive(token)) return
+            val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            val partial = matches?.firstOrNull()?.trim().orEmpty()
+            if (partial.isNotEmpty()) {
+                _partialText.value = partial
+            }
+        }
+
+        override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }
 
     private fun scheduleRestart(delayMs: Long) {
@@ -342,29 +461,18 @@ class VoiceListenerManager(
         mainHandler.postDelayed(restartRunnable, delayMs)
     }
 
-    private fun mapErrorMessage(error: Int): String = when (error) {
-        SpeechRecognizer.ERROR_AUDIO ->
-            "ऑडियो रिकॉर्डिंग त्रुटि (Audio recording error)"
-        SpeechRecognizer.ERROR_CLIENT ->
-            "स्पीच सिस्टम रीसेट हो रहा है, कृपया पुनः बोलें (Speech client error)"
-        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-            "माइक्रोफ़ोन अनुमति नहीं मिली (Microphone permission denied)"
-        SpeechRecognizer.ERROR_NETWORK ->
-            "इंटरनेट त्रुटि: स्पीच रिकग्निशन के लिए नेटवर्क आवश्यक है (Network error)"
-        SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-            "नेटवर्क टाइमआउट त्रुटि, कृपया कनेक्शन जाँचें (Network timeout)"
-        SpeechRecognizer.ERROR_NO_MATCH ->
-            "आवाज़ स्पष्ट समझ नहीं आई, कृपया दोबारा बोलें (Speech not matched)"
-        SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-            "कोई आवाज़ सुनाई नहीं दी, माइक टैप कर फिर से बोलें (Speech timeout)"
-        SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
-            "स्पीच रिकग्नाइज़र व्यस्त था, फिर से प्रयास करें (Recognizer busy)"
-        SpeechRecognizer.ERROR_SERVER ->
-            "स्पीच सर्वर त्रुटि (Speech server error)"
-        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ->
-            "चयनित भाषा समर्थित नहीं है (Language not supported)"
-        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
-            "चयनित भाषा पैक उपलब्ध नहीं है (Language pack unavailable)"
-        else -> "आवाज़ पहचानने में त्रुटि ($error)"
+    companion object {
+        fun checkConnectivity(context: Context): Boolean {
+            return try {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    ?: return false
+                val network = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(network) ?: return false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 }

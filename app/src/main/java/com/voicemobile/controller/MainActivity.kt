@@ -138,6 +138,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
     val lastTrace by viewModel.lastPipelineTrace.collectAsState()
     val callState by viewModel.callState.collectAsState()
     val logs by viewModel.logs.collectAsState()
+    val technicalErrors by viewModel.technicalErrors.collectAsState()
     val aiTestStatus by viewModel.aiTestStatus.collectAsState()
     val bridgeStatusMessage by viewModel.bridgeStatusMessage.collectAsState()
     val navigateToCommandsTab by viewModel.navigateToCommandsTab.collectAsState()
@@ -255,6 +256,10 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
 
     LaunchedEffect(permissionRequestNeeded) {
         when (permissionRequestNeeded) {
+            "RECORD_AUDIO" -> {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                viewModel.consumePermissionRequest()
+            }
             "READ_CONTACTS", "CALL_PHONE" -> {
                 requestContactsAndCall()
                 viewModel.consumePermissionRequest()
@@ -617,7 +622,9 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
 
                     3 -> HistoryScreen(
                         logs = logs,
+                        technicalErrors = technicalErrors,
                         onClearLogs = viewModel::clearLogs,
+                        onClearTechnicalErrors = viewModel::clearTechnicalErrors,
                         onRerunCommand = { phrase ->
                             viewModel.processCommand(phrase)
                             selectedTab = 1
