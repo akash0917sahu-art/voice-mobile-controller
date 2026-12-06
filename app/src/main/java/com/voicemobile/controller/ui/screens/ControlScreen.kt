@@ -19,10 +19,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import com.voicemobile.controller.domain.model.CommandLogEntry
 import com.voicemobile.controller.domain.model.ConversationState
 import com.voicemobile.controller.domain.model.LanguageStyle
+import com.voicemobile.controller.domain.model.PendingActionKind
+import com.voicemobile.controller.domain.model.PipelineTrace
 import com.voicemobile.controller.executor.DeviceCallState
 import com.voicemobile.controller.ui.PermissionStatus
 import com.voicemobile.controller.ui.components.CommandLogSection
@@ -56,6 +60,7 @@ fun ControlScreen(
     listenerError: String?,
     conversationState: ConversationState,
     detectedLanguage: LanguageStyle,
+    lastTrace: PipelineTrace?,
     callState: DeviceCallState,
     logs: List<CommandLogEntry>,
     onMicClick: () -> Unit,
@@ -73,14 +78,15 @@ fun ControlScreen(
     val focusManager = LocalFocusManager.current
 
     val quickSamples = listOf(
+        "Battery kitni hai?",
+        "Tum kya kar sakte ho?",
         "Mujhe weather batao",
         "What's the time?",
+        "YouTube pe lofi search karo",
         "WhatsApp kholo",
         "scroll down",
         "volume badhao",
-        "torch on",
-        "Wi-Fi settings kholo",
-        "take screenshot"
+        "torch on"
     )
 
     LazyColumn(
@@ -99,12 +105,16 @@ fun ControlScreen(
             )
         }
 
-        if (conversationState !is ConversationState.Idle || callState == DeviceCallState.OFFHOOK || callState == DeviceCallState.RINGING) {
+        if (conversationState !is ConversationState.Idle ||
+            callState == DeviceCallState.OFFHOOK ||
+            callState == DeviceCallState.RINGING
+        ) {
             item {
                 ActiveContextCard(
                     conversationState = conversationState,
                     detectedLanguage = detectedLanguage,
                     callState = callState,
+                    onSelectChoice = { idx -> onSubmitTextCommand("${idx + 1}") },
                     onConfirm = { onSubmitTextCommand("yes") },
                     onCancel = { onSubmitTextCommand("cancel") }
                 )
@@ -123,6 +133,12 @@ fun ControlScreen(
                 onMicClick = onMicClick,
                 onContinuousToggle = onContinuousToggle
             )
+        }
+
+        if (lastTrace != null) {
+            item {
+                PipelineTraceBanner(trace = lastTrace)
+            }
         }
 
         item {
@@ -144,7 +160,7 @@ fun ControlScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Manual Command Tester",
+                            text = "Natural Language Command Tester",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
@@ -164,8 +180,8 @@ fun ControlScreen(
                             onValueChange = { testInput = it },
                             modifier = Modifier.weight(1f),
                             singleLine = true,
-                            label = { Text("Speak or type Hindi, English, or Hinglish") },
-                            placeholder = { Text("e.g. Suraj bhai ko message bhejo") },
+                            label = { Text("Speak or type naturally in HI / EN / Hinglish") },
+                            placeholder = { Text("e.g. Suraj bhai ko text kar do") },
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(
                                 onSend = {
@@ -220,17 +236,56 @@ fun ControlScreen(
 }
 
 @Composable
+private fun PipelineTraceBanner(trace: PipelineTrace) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "AI Brain Pipeline • ${trace.entities.source}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            val entityParts = buildList {
+                add("intent=${trace.entities.intentName}")
+                trace.entities.application?.let { add("app=$it") }
+                trace.entities.contactName?.let { add("contact=$it") }
+                trace.entities.searchQuery?.let { add("query=$it") }
+                trace.entities.messageContent?.let { add("msg=\"$it\"") }
+            }.joinToString(" • ")
+            Text(
+                text = entityParts,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "Response: ${trace.result.spokenFeedback}",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
 private fun ActiveContextCard(
     conversationState: ConversationState,
     detectedLanguage: LanguageStyle,
     callState: DeviceCallState,
+    onSelectChoice: (Int) -> Unit,
     onConfirm: () -> Unit,
     onCancel: () -> Unit
 ) {
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
         )
     ) {
         Column(
@@ -240,33 +295,56 @@ private fun ActiveContextCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "JARVIS Active Context (${detectedLanguage.name})",
+                text = "JARVIS Context Memory (${detectedLanguage.name})",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
 
             when (conversationState) {
-                is ConversationState.AwaitingMessageBody -> {
+                is ConversationState.AwaitingRecipient -> {
+                    val label = if (conversationState.actionKind == PendingActionKind.WHATSAPP_MESSAGE) {
+                        "WhatsApp message"
+                    } else {
+                        "phone call"
+                    }
                     Text(
-                        text = "WhatsApp chat for ${conversationState.contactName}: waiting for your message text.",
+                        text = "Waiting for recipient contact name for $label.",
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    OutlinedButton(onClick = onCancel) {
-                        Text("Cancel")
+                    OutlinedButton(onClick = onCancel) { Text("Cancel") }
+                }
+                is ConversationState.AwaitingContactChoice -> {
+                    Text(
+                        text = "Multiple contacts matched. Select one:",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        conversationState.options.forEachIndexed { index, contact ->
+                            FilledTonalButton(
+                                onClick = { onSelectChoice(index) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("${index + 1}. ${contact.displayName} (${contact.phoneNumber})")
+                            }
+                        }
                     }
+                    OutlinedButton(onClick = onCancel) { Text("Cancel") }
+                }
+                is ConversationState.AwaitingMessageBody -> {
+                    Text(
+                        text = "Recipient: ${conversationState.contactName} — waiting for your message text.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedButton(onClick = onCancel) { Text("Cancel") }
                 }
                 is ConversationState.AwaitingSendConfirmation -> {
                     Text(
-                        text = "Ready to send to ${conversationState.contactName}: \"${conversationState.messageText}\"",
+                        text = "Ready for ${conversationState.contactName}: \"${conversationState.messageText}\"",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onConfirm) {
-                            Text("Send Now")
-                        }
-                        OutlinedButton(onClick = onCancel) {
-                            Text("Cancel")
-                        }
+                        Button(onClick = onConfirm) { Text("Confirm & Open WhatsApp") }
+                        OutlinedButton(onClick = onCancel) { Text("Cancel") }
                     }
                 }
                 is ConversationState.AwaitingCallConfirmation -> {
@@ -275,13 +353,16 @@ private fun ActiveContextCard(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onConfirm) {
-                            Text("Place Call")
-                        }
-                        OutlinedButton(onClick = onCancel) {
-                            Text("Cancel")
-                        }
+                        Button(onClick = onConfirm) { Text("Place Call") }
+                        OutlinedButton(onClick = onCancel) { Text("Cancel") }
                     }
+                }
+                is ConversationState.AwaitingSearchQuery -> {
+                    Text(
+                        text = "Waiting for search query${conversationState.appQuery?.let { " in $it" } ?: ""}.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedButton(onClick = onCancel) { Text("Cancel") }
                 }
                 ConversationState.Idle -> Unit
             }

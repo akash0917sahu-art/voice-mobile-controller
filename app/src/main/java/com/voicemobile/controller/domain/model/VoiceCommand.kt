@@ -3,6 +3,13 @@ package com.voicemobile.controller.domain.model
 sealed interface VoiceCommand {
     data class OpenApp(val appQuery: String) : VoiceCommand
 
+    data class CloseApp(val appQuery: String? = null) : VoiceCommand
+
+    data class SearchInApp(
+        val appQuery: String? = null,
+        val query: String
+    ) : VoiceCommand
+
     data class Navigate(val target: NavigationTarget) : VoiceCommand
 
     data class Scroll(val direction: ScrollDirection) : VoiceCommand
@@ -24,9 +31,15 @@ sealed interface VoiceCommand {
         val messageText: String? = null
     ) : VoiceCommand
 
+    data object OpenContacts : VoiceCommand
+
+    data object GetBatteryStatus : VoiceCommand
+
     data class GetWeather(val cityQuery: String? = null) : VoiceCommand
 
     data object GetTime : VoiceCommand
+
+    data class SelectOption(val index: Int, val rawText: String) : VoiceCommand
 
     data object ConfirmAction : VoiceCommand
 

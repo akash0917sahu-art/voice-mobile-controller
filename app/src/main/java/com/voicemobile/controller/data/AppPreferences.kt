@@ -2,10 +2,15 @@ package com.voicemobile.controller.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.voicemobile.controller.domain.model.CommandAlias
+import com.voicemobile.controller.domain.model.SafeAliasTarget
+import com.voicemobile.controller.domain.parser.CommandAliasStore
 import com.voicemobile.controller.voice.VoiceLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class PrivilegedBridgeMode {
     DISABLED,
@@ -19,16 +24,22 @@ data class UserSettings(
     val ttsSpeechRate: Float = 1.0f,
     val ttsVolume: Float = 1.0f,
     val continuousListenEnabled: Boolean = false,
-    val privilegedBridgeMode: PrivilegedBridgeMode = PrivilegedBridgeMode.DISABLED
+    val privilegedBridgeMode: PrivilegedBridgeMode = PrivilegedBridgeMode.DISABLED,
+    val aiBrainEnabled: Boolean = false,
+    val aiApiKey: String = "",
+    val aiModelName: String = "gemini-2.0-flash"
 )
 
-class AppPreferences(context: Context) {
+class AppPreferences(context: Context) : CommandAliasStore {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<UserSettings> = _settings.asStateFlow()
+
+    private val _aliases = MutableStateFlow(loadAliases())
+    val aliasesFlow: StateFlow<List<CommandAlias>> = _aliases.asStateFlow()
 
     fun setLanguage(language: VoiceLanguage) {
         prefs.edit().putString(KEY_LANGUAGE, language.name).apply()
@@ -66,6 +77,76 @@ class AppPreferences(context: Context) {
         _settings.value = _settings.value.copy(privilegedBridgeMode = mode)
     }
 
+    fun setAiBrainConfig(enabled: Boolean, apiKey: String, modelName: String) {
+        val cleanModel = modelName.trim().ifEmpty { "gemini-2.0-flash" }
+        prefs.edit()
+            .putBoolean(KEY_AI_ENABLED, enabled)
+            .putString(KEY_AI_API_KEY, apiKey.trim())
+            .putString(KEY_AI_MODEL, cleanModel)
+            .apply()
+        _settings.value = _settings.value.copy(
+            aiBrainEnabled = enabled,
+            aiApiKey = apiKey.trim(),
+            aiModelName = cleanModel
+        )
+    }
+
+    override fun getAliases(): List<CommandAlias> = _aliases.value
+
+    override fun addAlias(alias: CommandAlias) {
+        val updated = _aliases.value
+            .filterNot { it.phrase.equals(alias.phrase, ignoreCase = true) } + alias
+        saveAliases(updated)
+    }
+
+    override fun removeAlias(id: String) {
+        val updated = _aliases.value.filterNot { it.id == id }
+        saveAliases(updated)
+    }
+
+    private fun saveAliases(list: List<CommandAlias>) {
+        val arr = JSONArray()
+        list.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("phrase", item.phrase)
+                    put("target", item.target.name)
+                    put("argument", item.argument ?: "")
+                }
+            )
+        }
+        prefs.edit().putString(KEY_ALIASES_JSON, arr.toString()).apply()
+        _aliases.value = list
+    }
+
+    private fun loadAliases(): List<CommandAlias> {
+        val raw = prefs.getString(KEY_ALIASES_JSON, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val target = SafeAliasTarget.entries.firstOrNull {
+                        it.name == obj.optString("target")
+                    } ?: continue
+                    val phrase = obj.optString("phrase").trim()
+                    if (phrase.isEmpty()) continue
+                    add(
+                        CommandAlias(
+                            id = obj.optString("id", phrase),
+                            phrase = phrase,
+                            target = target,
+                            argument = obj.optString("argument").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun loadSettings(): UserSettings {
         val langName = prefs.getString(KEY_LANGUAGE, VoiceLanguage.AUTO_DETECT.name)
         val language = when (langName) {
@@ -84,7 +165,11 @@ class AppPreferences(context: Context) {
             ttsSpeechRate = prefs.getFloat(KEY_TTS_RATE, 1.0f).coerceIn(0.75f, 1.5f),
             ttsVolume = prefs.getFloat(KEY_TTS_VOLUME, 1.0f).coerceIn(0.2f, 1.0f),
             continuousListenEnabled = prefs.getBoolean(KEY_CONTINUOUS_LISTEN, false),
-            privilegedBridgeMode = bridgeMode
+            privilegedBridgeMode = bridgeMode,
+            aiBrainEnabled = prefs.getBoolean(KEY_AI_ENABLED, false),
+            aiApiKey = prefs.getString(KEY_AI_API_KEY, "").orEmpty(),
+            aiModelName = prefs.getString(KEY_AI_MODEL, "gemini-2.0-flash").orEmpty()
+                .ifBlank { "gemini-2.0-flash" }
         )
     }
 
@@ -96,5 +181,9 @@ class AppPreferences(context: Context) {
         private const val KEY_TTS_VOLUME = "tts_volume"
         private const val KEY_CONTINUOUS_LISTEN = "continuous_listen"
         private const val KEY_PRIVILEGED_MODE = "privileged_bridge_mode"
+        private const val KEY_AI_ENABLED = "ai_brain_enabled"
+        private const val KEY_AI_API_KEY = "ai_api_key"
+        private const val KEY_AI_MODEL = "ai_model_name"
+        private const val KEY_ALIASES_JSON = "custom_command_aliases_json"
     }
 }

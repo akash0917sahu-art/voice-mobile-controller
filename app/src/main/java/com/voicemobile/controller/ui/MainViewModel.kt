@@ -13,14 +13,19 @@ import androidx.lifecycle.viewModelScope
 import com.voicemobile.controller.data.AppPreferences
 import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.data.UserSettings
+import com.voicemobile.controller.domain.model.CommandAlias
 import com.voicemobile.controller.domain.model.CommandLogEntry
 import com.voicemobile.controller.domain.model.ConversationState
 import com.voicemobile.controller.domain.model.LanguageStyle
+import com.voicemobile.controller.domain.model.PipelineTrace
+import com.voicemobile.controller.domain.model.SafeAliasTarget
 import com.voicemobile.controller.domain.model.VoiceCommand
 import com.voicemobile.controller.domain.parser.ConversationManager
+import com.voicemobile.controller.domain.parser.SemanticIntentAnalyzer
 import com.voicemobile.controller.domain.parser.VoiceCommandParser
 import com.voicemobile.controller.executor.DeviceActionExecutor
 import com.voicemobile.controller.executor.DeviceCallState
+import com.voicemobile.controller.executor.HttpLlmIntentClassifier
 import com.voicemobile.controller.executor.PrivilegedCommandBridge
 import com.voicemobile.controller.service.AccessibilityBridge
 import com.voicemobile.controller.service.VoiceForegroundService
@@ -33,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 data class PermissionStatus(
@@ -54,15 +60,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = AppPreferences(appContext)
     private val privilegedBridge = PrivilegedCommandBridge()
     private val actionExecutor = DeviceActionExecutor(appContext, privilegedBridge)
-    private val conversationManager = ConversationManager(actionExecutor)
+    private val llmClassifier = HttpLlmIntentClassifier(
+        apiKeyProvider = { settings.value.aiApiKey },
+        modelProvider = { settings.value.aiModelName },
+        enabledProvider = { settings.value.aiBrainEnabled },
+        networkChecker = { actionExecutor.isInternetAvailable() }
+    )
+    private val conversationManager = ConversationManager(
+        gateway = actionExecutor,
+        aliasStore = preferences,
+        llmClient = llmClassifier
+    )
     private val logIdCounter = AtomicLong(1L)
 
     private lateinit var voiceListener: VoiceListenerManager
     private lateinit var ttsManager: TtsFeedbackManager
 
     val settings: StateFlow<UserSettings> = preferences.settings
+    val aliases: StateFlow<List<CommandAlias>> = preferences.aliasesFlow
     val conversationState: StateFlow<ConversationState> = conversationManager.state
     val lastDetectedLanguage: StateFlow<LanguageStyle> = conversationManager.lastDetectedLanguage
+    val lastPipelineTrace: StateFlow<PipelineTrace?> = conversationManager.lastPipelineTrace
     val callState: StateFlow<DeviceCallState> = actionExecutor.callStateMonitor.callState
 
     private val _permissions = MutableStateFlow(PermissionStatus())
@@ -79,6 +97,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _navigateToCommandsTab = MutableStateFlow(false)
     val navigateToCommandsTab: StateFlow<Boolean> = _navigateToCommandsTab.asStateFlow()
+
+    private val _permissionRequestNeeded = MutableStateFlow<String?>(null)
+    val permissionRequestNeeded: StateFlow<String?> = _permissionRequestNeeded.asStateFlow()
 
     val listenerState: StateFlow<ListenerState>
     val partialTranscript: StateFlow<String>
@@ -227,6 +248,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ttsManager.setSpeechVolume(volume)
     }
 
+    fun setAiBrainConfig(enabled: Boolean, apiKey: String, modelName: String) {
+        preferences.setAiBrainConfig(enabled, apiKey, modelName)
+    }
+
+    fun addAlias(phrase: String, target: SafeAliasTarget, argument: String?) {
+        val cleanPhrase = phrase.trim()
+        if (cleanPhrase.isEmpty()) return
+        if (target.requiresArgument && argument.isNullOrBlank()) return
+        preferences.addAlias(
+            CommandAlias(
+                id = UUID.randomUUID().toString(),
+                phrase = cleanPhrase,
+                target = target,
+                argument = argument?.trim()?.takeIf { it.isNotEmpty() }
+            )
+        )
+    }
+
+    fun removeAlias(id: String) {
+        preferences.removeAlias(id)
+    }
+
     fun setPrivilegedBridgeMode(mode: PrivilegedBridgeMode) {
         preferences.setPrivilegedBridgeMode(mode)
         _bridgeStatusMessage.value = null
@@ -248,24 +291,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return privilegedBridge.isBinaryLikelyPresent(mode)
     }
 
-    fun resetConversation() {
-        conversationManager.resetConversation()
+    fun consumePermissionRequest() {
+        _permissionRequestNeeded.value = null
     }
 
     fun processCommand(rawInput: String) {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
 
-        val command = VoiceCommandParser.parse(trimmed)
-        val parsedSummary = VoiceCommandParser.describe(command)
-        _lastParsedSummary.value = parsedSummary
+        val previewParse = SemanticIntentAnalyzer.analyze(
+            rawInput = trimmed,
+            conversationState = conversationState.value,
+            aliases = aliases.value
+        )
+        _lastParsedSummary.value = VoiceCommandParser.describe(previewParse.command)
 
         viewModelScope.launch {
-            if (command is VoiceCommand.StopListening) {
+            if (previewParse.command is VoiceCommand.StopListening) {
                 setContinuousListening(false)
                 voiceListener.stopListening()
-            } else if (command is VoiceCommand.Help) {
-                _navigateToCommandsTab.value = true
             }
 
             var announced = false
@@ -278,15 +322,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         announced = true
                         ttsManager.speak(announcement, lang, queueAdd = false)
                     }
+                },
+                onPermissionRequired = { permName ->
+                    _permissionRequestNeeded.value = permName
                 }
             )
 
-            val langLabel = result.detectedLanguage.name.lowercase()
+            val trace = conversationManager.lastPipelineTrace.value
+            val summary = if (trace != null) {
+                "${trace.entities.intentName} (${trace.entities.source}) • [${result.detectedLanguage.name.lowercase()}]"
+            } else {
+                "${VoiceCommandParser.describe(previewParse.command)} • [${result.detectedLanguage.name.lowercase()}]"
+            }
+            _lastParsedSummary.value = summary
+
             val entry = CommandLogEntry(
                 id = logIdCounter.getAndIncrement(),
                 timestampMillis = System.currentTimeMillis(),
                 rawTranscript = trimmed,
-                parsedSummary = "$parsedSummary • [$langLabel]",
+                parsedSummary = summary,
                 success = result.success,
                 resultMessage = result.message
             )

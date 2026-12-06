@@ -4,12 +4,13 @@ import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.domain.parser.ContactEntry
 
 /**
- * Abstraction over real Android device actions so [ConversationManager] can be
- * thoroughly unit-tested while executing real system actions at runtime.
+ * Abstraction over real Android device actions so [AiBrainEngine] / [ConversationManager]
+ * can be unit-tested thoroughly while executing real Android system actions at runtime.
  */
 interface AssistantGateway {
     fun hasContactsPermission(): Boolean
     fun findContact(query: String): ContactEntry?
+    fun findMatchingContacts(query: String): List<ContactEntry>
     fun isWhatsAppInstalled(): Boolean
     fun openWhatsAppChat(phoneNumber: String, draftText: String?): ActionResult
     suspend fun prepareWhatsAppDraft(draftText: String): Boolean
@@ -17,6 +18,10 @@ interface AssistantGateway {
     fun placeCall(phoneNumber: String, contactName: String, lang: LanguageStyle): ActionResult
     suspend fun fetchWeather(cityQuery: String?, lang: LanguageStyle): ActionResult
     fun getCurrentTime(lang: LanguageStyle): ActionResult
+    fun getBatteryStatus(lang: LanguageStyle): ActionResult
+    fun openContacts(lang: LanguageStyle): ActionResult
+    fun closeApp(appQuery: String?, lang: LanguageStyle): ActionResult
+    fun searchInApp(appQuery: String?, query: String, lang: LanguageStyle): ActionResult
     suspend fun executeDeviceCommand(
         command: VoiceCommand,
         lang: LanguageStyle,

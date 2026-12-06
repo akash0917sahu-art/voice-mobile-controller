@@ -187,8 +187,8 @@ object VoiceCommandParser {
         val cancelPhrases = setOf(
             "no", "nope", "nah", "cancel", "abort", "never mind", "nevermind",
             "dont send", "don't send", "do not send", "stop it",
-            "nahi", "nahin", "mat bhejo", "mat karo", "cancel karo", "rehne do", "rahne do",
-            "नहीं", "मत भेजो", "मत करो", "रद्द करो", "कैंसल", "रहने दो"
+            "nahi", "nahin", "mat bhejo", "mat karo", "cancel karo", "rehne do", "rahne do", "ruko",
+            "नहीं", "मत भेजो", "मत करो", "रद्द करो", "कैंसल", "रहने दो", "रुको"
         )
         if (text in cancelPhrases) return true
         val withoutPrefix = text.replace(
@@ -264,24 +264,27 @@ object VoiceCommandParser {
     }
 
     private fun parseCallContact(text: String): VoiceCommand.CallContact? {
-        // Avoid matching "call settings" or similar if any
-        val englishPatterns = listOf(
-            Regex("""^(?:call|dial|phone|ring)\s+(?:to\s+)?(.+)$""")
+        val hindiPatterns = listOf(
+            Regex("""^(.+?)\s+(?:ko|को)\s+(?:call|phone|कॉल|फ़ोन|फोन)\s+(?:karo|karna\s+hai|lagao|lagana\s+hai|laga\s+do|mila|milao|करो|लगाओ|लगा\s+दो|मिलाओ)$"""),
+            Regex("""^(?:call\s+karo|call\s+karna\s+hai|phone\s+lagao|कॉल\s+करो|फोन\s+लगाओ)\s+(.+?)(?:\s+(?:ko|को))?$""")
         )
-        for (pattern in englishPatterns) {
+        for (pattern in hindiPatterns) {
             pattern.find(text)?.let { m ->
                 val contact = cleanContactQuery(m.groupValues[1])
                 if (contact.isNotEmpty()) return VoiceCommand.CallContact(contact)
             }
         }
 
-        val hindiPatterns = listOf(
-            Regex("""^(.+?)\s+(?:ko|को)\s+(?:call|phone|कॉल|फ़ोन|फोन)\s+(?:karo|lagao|laga\s+do|mila|milao|करो|लगाओ|लगा\s+दो|मिलाओ)$"""),
-            Regex("""^(?:call\s+karo|phone\s+lagao|कॉल\s+करो|फोन\s+लगाओ)\s+(.+?)(?:\s+(?:ko|को))?$""")
+        val englishPatterns = listOf(
+            Regex("""^(?:call|dial|phone|ring)\s+(?:to\s+)?(.+)$""")
         )
-        for (pattern in hindiPatterns) {
+        for (pattern in englishPatterns) {
             pattern.find(text)?.let { m ->
-                val contact = cleanContactQuery(m.groupValues[1])
+                val rawTarget = m.groupValues[1].trim()
+                if (rawTarget.startsWith("karo ") || rawTarget.startsWith("karna ") || rawTarget.startsWith("lagao ")) {
+                    return null
+                }
+                val contact = cleanContactQuery(rawTarget)
                 if (contact.isNotEmpty()) return VoiceCommand.CallContact(contact)
             }
         }
@@ -329,7 +332,8 @@ object VoiceCommandParser {
 
     private fun cleanContactQuery(raw: String): String {
         return raw
-            .replace(Regex("""^(?:my|the)\s+""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^(?:whatsapp\s+(?:par|pe|mein|me)\s+|on\s+whatsapp\s+)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^(?:my|the|mere|meri)\s+""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""[\p{Punct}।]+$"""), "")
             .trim()
     }

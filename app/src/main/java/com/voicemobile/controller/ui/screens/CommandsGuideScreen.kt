@@ -43,18 +43,32 @@ private val commandCategories = listOf(
         name = "Conversational Calling, WhatsApp & Info",
         examples = listOf(
             CommandExample(
-                title = "WhatsApp Message (Multi-turn or Direct)",
+                title = "WhatsApp Message (Natural Phrasings)",
                 english = "Send a message to Suraj saying I am coming home",
-                hinglish = "Suraj bhai ko WhatsApp message bhejo",
+                hinglish = "WhatsApp par Suraj bhai ko message bhejo / Suraj bhai ko text kar do",
                 hindi = "सूरज भाई को व्हाट्सएप मैसेज भेजो",
-                testPhrase = "Suraj bhai ko WhatsApp message bhejo"
+                testPhrase = "WhatsApp par Suraj bhai ko message bhejo"
             ),
             CommandExample(
-                title = "Smart Calling (with confirmation)",
+                title = "Smart Calling (with duplicate check & confirmation)",
                 english = "Call my brother",
-                hinglish = "Papa ko phone lagao / Suraj bhai ko call karo",
+                hinglish = "Papa ko phone lagao / Suraj ko call karo",
                 hindi = "पापा को फोन लगाओ",
                 testPhrase = "Papa ko phone lagao"
+            ),
+            CommandExample(
+                title = "Battery, Capabilities & Contacts",
+                english = "What's the battery level? / What can you do?",
+                hinglish = "Battery kitni hai? / Tum kya kar sakte ho? / Contacts kholo",
+                hindi = "बैटरी कितनी है? / तुम क्या कर सकते हो?",
+                testPhrase = "Battery kitni hai?"
+            ),
+            CommandExample(
+                title = "Search Inside Apps",
+                english = "Search shoes on Amazon / Search inside YouTube for lofi",
+                hinglish = "YouTube pe lofi music search karo",
+                hindi = "यूट्यूब पर लोफी म्यूजिक खोजो",
+                testPhrase = "YouTube pe lofi music search karo"
             ),
             CommandExample(
                 title = "Live Weather",

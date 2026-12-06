@@ -3,16 +3,20 @@ package com.voicemobile.controller.executor
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.ContactsContract
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.voicemobile.controller.domain.model.NavigationTarget
 import com.voicemobile.controller.data.ContactResolver
 import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.domain.model.ActionResult
@@ -73,6 +77,11 @@ class DeviceActionExecutor(
     override fun hasContactsPermission(): Boolean = contactResolver.hasContactsPermission()
 
     override fun findContact(query: String): ContactEntry? = contactResolver.findContact(query)
+
+    override fun findMatchingContacts(query: String): List<ContactEntry> =
+        contactResolver.findContacts(query)
+
+    fun isInternetAvailable(): Boolean = weatherService.isInternetAvailable()
 
     override fun isWhatsAppInstalled(): Boolean {
         return isPackageInstalled("com.whatsapp") || isPackageInstalled("com.whatsapp.w4b")
@@ -217,6 +226,156 @@ class DeviceActionExecutor(
             detectedLanguage = lang,
             verifiedCompletion = true
         )
+    }
+
+    override fun getBatteryStatus(lang: LanguageStyle): ActionResult {
+        val batteryManager = appContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val intent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val percent = if (level >= 0 && scale > 0) {
+            (level * 100) / scale
+        } else {
+            batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        }
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+
+        if (percent < 0) {
+            val err = when (lang) {
+                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "बैटरी स्तर पढ़ा नहीं जा सका।"
+                LanguageStyle.ENGLISH -> "Unable to read battery level."
+            }
+            return ActionResult(false, err, err, lang, verifiedCompletion = false)
+        }
+        val spoken = JarvisResponses.batteryStatus(percent, isCharging, lang)
+        return ActionResult(
+            success = true,
+            message = "Battery: $percent%" + if (isCharging) " (Charging)" else "",
+            spokenFeedback = spoken,
+            detectedLanguage = lang,
+            verifiedCompletion = true
+        )
+    }
+
+    override fun openContacts(lang: LanguageStyle): ActionResult {
+        val intent = Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            appContext.startActivity(intent)
+            ActionResult(
+                success = true,
+                message = "Opened Contacts",
+                spokenFeedback = JarvisResponses.openingApp("Contacts", lang),
+                detectedLanguage = lang,
+                verifiedCompletion = true
+            )
+        } catch (e: Exception) {
+            ActionResult(false, "Unable to open Contacts: ${e.message}", detectedLanguage = lang)
+        }
+    }
+
+    override fun closeApp(appQuery: String?, lang: LanguageStyle): ActionResult {
+        val service = AccessibilityBridge.getService()
+            ?: return ActionResult(
+                success = false,
+                message = "Accessibility Service is required to return to Home / close active app.",
+                spokenFeedback = JarvisResponses.accessibilityPermissionNeeded(lang),
+                detectedLanguage = lang,
+                verifiedCompletion = false
+            )
+        val ok = service.performNavigation(NavigationTarget.HOME).success
+        val targetLabel = appQuery ?: "app"
+        return if (ok) {
+            val msg = when (lang) {
+                LanguageStyle.HINDI ->
+                    "$targetLabel को बैकग्राउंड में भेजकर होम स्क्रीन पर आ गया हूँ।"
+                LanguageStyle.HINGLISH ->
+                    "$targetLabel को background में भेजकर Home screen पर आ गया हूँ।"
+                LanguageStyle.ENGLISH ->
+                    "Moved $targetLabel to background and returned to Home screen."
+            }
+            ActionResult(true, msg, msg, lang, verifiedCompletion = true)
+        } else {
+            ActionResult(false, "Failed to exit active app.", detectedLanguage = lang, verifiedCompletion = false)
+        }
+    }
+
+    override fun searchInApp(appQuery: String?, query: String, lang: LanguageStyle): ActionResult {
+        val appLower = appQuery?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+
+        if (appLower.contains("youtube") || appLower.contains("यूट्यूब")) {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return tryStartSearchIntent(intent, "YouTube", query, lang)
+        }
+
+        if (appLower.contains("play store") || appLower.contains("playstore")) {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=$encoded")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return tryStartSearchIntent(intent, "Play Store", query, lang)
+        }
+
+        if (appLower.contains("chrome") || appLower.contains("google") || appLower.contains("browser")) {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$encoded")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return tryStartSearchIntent(intent, "Google", query, lang)
+        }
+
+        val service = AccessibilityBridge.getService()
+        if (appQuery.isNullOrBlank() && service != null) {
+            return service.searchInActiveApp(query).copy(detectedLanguage = lang)
+        }
+
+        // If a specific app was named, launch it first or run web search fallback
+        if (!appQuery.isNullOrBlank()) {
+            val installed = queryLaunchableApps()
+            val match = AppNameMatcher.findBestMatch(appQuery, installed)
+            if (match != null && service != null) {
+                val launch = packageManager.getLaunchIntentForPackage(match.packageName)
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    appContext.startActivity(launch)
+                    val msg = when (lang) {
+                        LanguageStyle.HINDI, LanguageStyle.HINGLISH ->
+                            "जी सर, ${match.label} खोल दिया है। अब आप \"$query\" सर्च कर सकते हैं।"
+                        LanguageStyle.ENGLISH ->
+                            "Opened ${match.label} so you can search for \"$query\"."
+                    }
+                    return ActionResult(true, msg, msg, lang, verifiedCompletion = false)
+                }
+            }
+        }
+
+        val webFallback = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$encoded")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return tryStartSearchIntent(webFallback, "Search", query, lang)
+    }
+
+    private fun tryStartSearchIntent(
+        intent: Intent,
+        targetName: String,
+        query: String,
+        lang: LanguageStyle
+    ): ActionResult {
+        return try {
+            appContext.startActivity(intent)
+            val msg = when (lang) {
+                LanguageStyle.HINDI -> "जी सर, $targetName में \"$query\" खोज रहा हूँ।"
+                LanguageStyle.HINGLISH -> "जी सर, $targetName पर \"$query\" search कर रहा हूँ।"
+                LanguageStyle.ENGLISH -> "Searching $targetName for \"$query\", sir."
+            }
+            ActionResult(true, "Opened $targetName search for \"$query\"", msg, lang, verifiedCompletion = true)
+        } catch (e: Exception) {
+            ActionResult(false, "Unable to open $targetName search: ${e.message}", detectedLanguage = lang, verifiedCompletion = false)
+        }
     }
 
     override suspend fun executeDeviceCommand(

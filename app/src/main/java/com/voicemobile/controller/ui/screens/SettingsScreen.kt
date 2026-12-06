@@ -14,26 +14,42 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.data.UserSettings
+import com.voicemobile.controller.domain.model.CommandAlias
+import com.voicemobile.controller.domain.model.SafeAliasTarget
 import com.voicemobile.controller.voice.VoiceLanguage
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -41,6 +57,7 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     settings: UserSettings,
+    aliases: List<CommandAlias>,
     bridgeStatusMessage: String?,
     isRootBinaryPresent: Boolean,
     isRishBinaryPresent: Boolean,
@@ -49,12 +66,24 @@ fun SettingsScreen(
     onTtsRateChange: (Float) -> Unit,
     onTtsVolumeChange: (Float) -> Unit,
     onContinuousToggle: (Boolean) -> Unit,
+    onSaveAiBrain: (Boolean, String, String) -> Unit,
+    onAddAlias: (String, SafeAliasTarget, String?) -> Unit,
+    onRemoveAlias: (String) -> Unit,
     onBridgeModeSelected: (PrivilegedBridgeMode) -> Unit,
     onTestBridge: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var aiEnabledDraft by remember(settings.aiBrainEnabled) { mutableStateOf(settings.aiBrainEnabled) }
+    var aiKeyDraft by remember(settings.aiApiKey) { mutableStateOf(settings.aiApiKey) }
+    var aiModelDraft by remember(settings.aiModelName) { mutableStateOf(settings.aiModelName) }
+
+    var aliasPhraseDraft by rememberSaveable { mutableStateOf("") }
+    var aliasArgDraft by rememberSaveable { mutableStateOf("") }
+    var selectedAliasTarget by remember { mutableStateOf(SafeAliasTarget.NAVIGATE_HOME) }
+    var showTargetMenu by remember { mutableStateOf(false) }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -227,6 +256,193 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Battery")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Psychology,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "AI Language Model Brain (Optional)",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    Text(
+                        text = "Local Semantic NLU always runs offline first. Enable Gemini AI fallback to interpret complex or unusual everyday sentences when online.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Use Gemini AI fallback", style = MaterialTheme.typography.bodyMedium)
+                        Switch(
+                            checked = aiEnabledDraft,
+                            onCheckedChange = {
+                                aiEnabledDraft = it
+                                onSaveAiBrain(it, aiKeyDraft, aiModelDraft)
+                            }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = aiKeyDraft,
+                        onValueChange = { aiKeyDraft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text("Gemini API Key (optional)") }
+                    )
+                    OutlinedTextField(
+                        value = aiModelDraft,
+                        onValueChange = { aiModelDraft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Model Name") }
+                    )
+                    FilledTonalButton(
+                        onClick = { onSaveAiBrain(aiEnabledDraft, aiKeyDraft, aiModelDraft) }
+                    ) {
+                        Text("Save AI Brain Settings")
+                    }
+                }
+            }
+        }
+
+        item {
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Command Learning (Custom Aliases)",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    Text(
+                        text = "Teach JARVIS your own Hindi/Hinglish/English phrases mapped to safe built-in actions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    OutlinedTextField(
+                        value = aliasPhraseDraft,
+                        onValueChange = { aliasPhraseDraft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Your custom phrase (e.g. batti jala)") }
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Mapped Action:", style = MaterialTheme.typography.bodyMedium)
+                        OutlinedButton(onClick = { showTargetMenu = true }) {
+                            Text(selectedAliasTarget.displayLabel)
+                        }
+                        DropdownMenu(
+                            expanded = showTargetMenu,
+                            onDismissRequest = { showTargetMenu = false }
+                        ) {
+                            SafeAliasTarget.entries.forEach { target ->
+                                DropdownMenuItem(
+                                    text = { Text(target.displayLabel) },
+                                    onClick = {
+                                        selectedAliasTarget = target
+                                        showTargetMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (selectedAliasTarget.requiresArgument) {
+                        OutlinedTextField(
+                            value = aliasArgDraft,
+                            onValueChange = { aliasArgDraft = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("App name (e.g. YouTube)") }
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            onAddAlias(
+                                aliasPhraseDraft,
+                                selectedAliasTarget,
+                                aliasArgDraft.takeIf { selectedAliasTarget.requiresArgument }
+                            )
+                            aliasPhraseDraft = ""
+                            aliasArgDraft = ""
+                        },
+                        enabled = aliasPhraseDraft.isNotBlank() &&
+                            (!selectedAliasTarget.requiresArgument || aliasArgDraft.isNotBlank())
+                    ) {
+                        Text("Teach JARVIS")
+                    }
+
+                    if (aliases.isNotEmpty()) {
+                        HorizontalDivider()
+                        aliases.forEach { alias ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "\"${alias.phrase}\"",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = alias.target.displayLabel + (alias.argument?.let { " ($it)" } ?: ""),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = { onRemoveAlias(alias.id) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Remove alias"
+                                    )
+                                }
+                            }
                         }
                     }
                 }

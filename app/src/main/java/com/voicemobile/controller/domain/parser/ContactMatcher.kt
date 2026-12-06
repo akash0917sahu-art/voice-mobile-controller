@@ -51,47 +51,68 @@ object ContactMatcher {
     )
 
     fun findBestMatch(rawQuery: String, contacts: List<ContactEntry>): ContactEntry? {
-        if (contacts.isEmpty()) return null
+        return findAllMatches(rawQuery, contacts).firstOrNull()
+    }
+
+    fun findAllMatches(rawQuery: String, contacts: List<ContactEntry>): List<ContactEntry> {
+        if (contacts.isEmpty()) return emptyList()
         val candidates = expandQueries(rawQuery)
-        if (candidates.isEmpty()) return null
+        if (candidates.isEmpty()) return emptyList()
+
+        val scored = linkedMapOf<ContactEntry, Int>()
+        fun addMatch(entry: ContactEntry, score: Int) {
+            val prev = scored[entry] ?: 0
+            if (score > prev) scored[entry] = score
+        }
 
         // 1. Exact display name match
         for (q in candidates) {
-            contacts.firstOrNull { normalize(it.displayName) == q }?.let { return it }
+            contacts.filter { normalize(it.displayName) == q }.forEach { addMatch(it, 100) }
         }
 
         // 2. Starts with match
         for (q in candidates) {
-            contacts.firstOrNull { normalize(it.displayName).startsWith(q) }?.let { return it }
+            contacts.filter { normalize(it.displayName).startsWith(q) }.forEach { addMatch(it, 85) }
         }
 
         // 3. Word-level or substring contains
         for (q in candidates) {
-            contacts.firstOrNull {
+            contacts.filter {
                 val nameNorm = normalize(it.displayName)
                 nameNorm.split(' ').any { token -> token == q } || nameNorm.contains(q)
-            }?.let { return it }
+            }.forEach { addMatch(it, 70) }
+        }
+
+        if (scored.isNotEmpty()) {
+            return scored.entries
+                .sortedByDescending { it.value }
+                .map { it.key }
         }
 
         // 4. Fuzzy match for minor STT spelling variants (e.g. "Sooraj" vs "Suraj")
-        var best: ContactEntry? = null
-        var bestScore = Double.MAX_VALUE
+        val fuzzyMatches = mutableListOf<Pair<ContactEntry, Double>>()
         for (q in candidates) {
             if (q.length < 3) continue
             for (c in contacts) {
                 val tokens = normalize(c.displayName).split(' ').filter { it.isNotEmpty() }
+                var bestRatio = Double.MAX_VALUE
                 for (token in tokens + listOf(normalize(c.displayName))) {
                     if (token.isEmpty()) continue
                     val dist = levenshtein(q, token)
                     val ratio = dist.toDouble() / maxOf(q.length, token.length).toDouble()
-                    if (ratio <= 0.34 && ratio < bestScore) {
-                        bestScore = ratio
-                        best = c
+                    if (ratio <= 0.34 && ratio < bestRatio) {
+                        bestRatio = ratio
                     }
+                }
+                if (bestRatio <= 0.34) {
+                    fuzzyMatches.add(c to bestRatio)
                 }
             }
         }
-        return best
+        return fuzzyMatches
+            .sortedBy { it.second }
+            .map { it.first }
+            .distinct()
     }
 
     private fun expandQueries(rawQuery: String): List<String> {

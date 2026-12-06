@@ -25,6 +25,12 @@ class ContactResolver(context: Context) {
         return ContactMatcher.findBestMatch(query, contacts)
     }
 
+    fun findContacts(query: String): List<ContactEntry> {
+        if (!hasContactsPermission()) return emptyList()
+        val contacts = loadPhoneContacts()
+        return ContactMatcher.findAllMatches(query, contacts)
+    }
+
     private fun loadPhoneContacts(): List<ContactEntry> {
         val list = mutableListOf<ContactEntry>()
         val projection = arrayOf(

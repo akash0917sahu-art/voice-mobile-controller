@@ -75,6 +75,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val settings by viewModel.settings.collectAsState()
+    val aliases by viewModel.aliases.collectAsState()
     val permissions by viewModel.permissions.collectAsState()
     val listenerState by viewModel.listenerState.collectAsState()
     val partialTranscript by viewModel.partialTranscript.collectAsState()
@@ -82,11 +83,13 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
     val listenerError by viewModel.listenerError.collectAsState()
     val conversationState by viewModel.conversationState.collectAsState()
     val detectedLanguage by viewModel.lastDetectedLanguage.collectAsState()
+    val lastTrace by viewModel.lastPipelineTrace.collectAsState()
     val callState by viewModel.callState.collectAsState()
     val logs by viewModel.logs.collectAsState()
     val lastParsedSummary by viewModel.lastParsedSummary.collectAsState()
     val bridgeStatusMessage by viewModel.bridgeStatusMessage.collectAsState()
     val navigateToCommandsTab by viewModel.navigateToCommandsTab.collectAsState()
+    val permissionRequestNeeded by viewModel.permissionRequestNeeded.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showLanguageMenu by remember { mutableStateOf(false) }
@@ -145,6 +148,13 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                 Manifest.permission.READ_PHONE_STATE
             )
         )
+    }
+
+    LaunchedEffect(permissionRequestNeeded) {
+        if (permissionRequestNeeded == "READ_CONTACTS") {
+            requestContactsAndCall()
+            viewModel.consumePermissionRequest()
+        }
     }
 
     val handleContinuousToggle: (Boolean) -> Unit = { enabled ->
@@ -250,6 +260,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                 listenerError = listenerError,
                 conversationState = conversationState,
                 detectedLanguage = detectedLanguage,
+                lastTrace = lastTrace,
                 callState = callState,
                 logs = logs,
                 onMicClick = requestMicAndListen,
@@ -274,6 +285,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
 
             else -> SettingsScreen(
                 settings = settings,
+                aliases = aliases,
                 bridgeStatusMessage = bridgeStatusMessage,
                 isRootBinaryPresent = viewModel.isBridgeBinaryDetected(PrivilegedBridgeMode.ROOT_SU),
                 isRishBinaryPresent = viewModel.isBridgeBinaryDetected(PrivilegedBridgeMode.SHIZUKU_RISH),
@@ -282,6 +294,9 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                 onTtsRateChange = viewModel::setTtsSpeechRate,
                 onTtsVolumeChange = viewModel::setTtsVolume,
                 onContinuousToggle = handleContinuousToggle,
+                onSaveAiBrain = viewModel::setAiBrainConfig,
+                onAddAlias = viewModel::addAlias,
+                onRemoveAlias = viewModel::removeAlias,
                 onBridgeModeSelected = viewModel::setPrivilegedBridgeMode,
                 onTestBridge = viewModel::testPrivilegedBridge,
                 onOpenAccessibilitySettings = openAccessibilitySettings,

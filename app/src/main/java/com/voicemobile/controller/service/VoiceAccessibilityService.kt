@@ -261,6 +261,58 @@ class VoiceAccessibilityService : AccessibilityService() {
         return currentText == expectedDraft.trim()
     }
 
+    fun searchInActiveApp(query: String): ActionResult {
+        if (query.isBlank()) {
+            return ActionResult(false, "Search query is empty.")
+        }
+        val roots = collectRootNodes()
+        var editable: AccessibilityNodeInfo? = null
+        for (root in roots) {
+            editable = findFirstEditableNode(root)
+            if (editable != null) break
+        }
+        if (editable == null) {
+            val tapSearchRes = tapElementByText("search")
+            if (!tapSearchRes.success) {
+                return ActionResult(
+                    success = false,
+                    message = "No search input or Search button found on the active screen.",
+                    verifiedCompletion = false
+                )
+            }
+            for (root in collectRootNodes()) {
+                editable = findFirstEditableNode(root)
+                if (editable != null) break
+            }
+        }
+        val inputNode = editable ?: return ActionResult(
+            success = false,
+            message = "Tapped Search, awaiting search box input.",
+            verifiedCompletion = false
+        )
+
+        if (!inputNode.isFocused) {
+            inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            inputNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, query)
+        }
+        val typed = inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!typed) {
+            return ActionResult(false, "Failed to enter search text \"$query\".", verifiedCompletion = false)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            inputNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }
+        return ActionResult(
+            success = true,
+            message = "Entered \"$query\" into active search box",
+            spokenFeedback = "Searching for $query",
+            verifiedCompletion = true
+        )
+    }
+
     private fun findWhatsAppComposerNode(): AccessibilityNodeInfo? {
         val roots = collectRootNodes()
         for (root in roots) {
