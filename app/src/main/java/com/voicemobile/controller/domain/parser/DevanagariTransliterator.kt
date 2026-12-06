@@ -89,7 +89,8 @@ object DevanagariTransliterator {
                 }
                 ch == 'ं' || ch == 'ँ' -> out.append("n")
                 ch == 'ः' -> out.append("h")
-                ch == '्' -> Unit
+                ch == '्' || ch == '़' -> Unit
+                ch == '।' || ch == '॥' -> out.append('.')
                 ch in matras -> out.append(matras[ch])
                 else -> out.append(ch)
             }

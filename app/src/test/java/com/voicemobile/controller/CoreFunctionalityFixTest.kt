@@ -6,6 +6,7 @@ import com.voicemobile.controller.domain.model.AssistantGateway
 import com.voicemobile.controller.domain.model.ConversationState
 import com.voicemobile.controller.domain.model.LanguageStyle
 import com.voicemobile.controller.domain.model.NavigationTarget
+import com.voicemobile.controller.domain.model.SettingsSection
 import com.voicemobile.controller.domain.model.VoiceCommand
 import com.voicemobile.controller.domain.model.VolumeAction
 import com.voicemobile.controller.domain.parser.ContactEntry
@@ -84,7 +85,7 @@ class CoreFunctionalityFixTest {
         assertEquals(VoiceCommand.OpenApp("whatsapp"), SemanticIntentAnalyzer.analyze("WhatsApp kholo").command)
         assertEquals(VoiceCommand.OpenApp("youtube"), SemanticIntentAnalyzer.analyze("YouTube kholo").command)
         assertEquals(VoiceCommand.OpenApp("chrome"), SemanticIntentAnalyzer.analyze("Chrome kholo").command)
-        assertEquals(VoiceCommand.OpenApp("settings"), SemanticIntentAnalyzer.analyze("Settings kholo").command)
+        assertEquals(VoiceCommand.OpenSettings(SettingsSection.GENERAL), SemanticIntentAnalyzer.analyze("Settings kholo").command)
 
         // 6-7. Torch Control
         assertEquals(VoiceCommand.Torch(true), SemanticIntentAnalyzer.analyze("Torch on karo").command)

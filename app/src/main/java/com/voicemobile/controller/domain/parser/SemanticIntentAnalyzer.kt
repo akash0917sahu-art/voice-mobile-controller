@@ -1156,6 +1156,26 @@ object SemanticIntentAnalyzer {
                 }
             }
 
+        // Hindi SOV "<recipient> ko <message> bolo" / "Suraj bhai ko hello bolo"
+        Regex("""^(?:mere\s+|meri\s+|mera\s+|my\s+|मेरे\s+)?(.+?)\s+(?:ko|को)\s+(.+?)\s+(?:bolo|bol\s+do|keh\s+do|बोलो|कह\s+दो|बोल\s+दो)$""", RegexOption.IGNORE_CASE)
+            .find(raw.trim().trimEnd('.', '।'))?.let { m ->
+                var cand = m.groupValues[1]
+                    .replace(Regex("""^(?:my|mere|meri|mera|मेरे)\s+""", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                if (cand.lowercase(Locale.ROOT) in recipientPronouns && !lastContactName.isNullOrBlank()) {
+                    cand = lastContactName
+                }
+                val body = m.groupValues[2].trim()
+                val bodyLower = body.lowercase(Locale.ROOT)
+                if (cand.isNotBlank() &&
+                    body.isNotBlank() &&
+                    bodyLower !in placeholderBodies &&
+                    !bodyLower.startsWith("whatsapp ")
+                ) {
+                    return VoiceCommand.SendWhatsAppMessage(cand, body)
+                }
+            }
+
         val hasWhatsApp = norm.contains("whatsapp") || norm.contains("व्हाट्सएप")
         val hasMsgWord = norm.contains("message") || norm.contains("msg") ||
             norm.contains("text") || norm.contains("bhej") || norm.contains("मैसेज") ||
