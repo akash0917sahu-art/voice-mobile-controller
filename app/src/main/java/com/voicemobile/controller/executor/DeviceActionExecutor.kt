@@ -87,6 +87,81 @@ class DeviceActionExecutor(
 
     override fun hasContactsPermission(): Boolean = contactResolver.hasContactsPermission()
 
+    override fun hasCallPermission(): Boolean =
+        ContextCompat.checkSelfPermission(appContext, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+
+    override fun isAccessibilityEnabled(): Boolean = AccessibilityBridge.isConnected()
+
+    private fun isProcessInForeground(): Boolean {
+        return try {
+            val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return true
+            val pkg = appContext.packageName
+            val procs = am.runningAppProcesses ?: return true
+            procs.any {
+                it.processName == pkg &&
+                    it.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    /**
+     * Safely launches an external Activity with:
+     * 1) Resolve check so unsupported intents fail loudly instead of crashing or lying.
+     * 2) Android 10+ Background Activity Launch (BAL) protection: routes via connected
+     *    AccessibilityService when available, or fails honestly with permission guidance
+     *    if Android would silently drop a background startActivity.
+     * Returns null on launch dispatch, or a localized error message if launch failed/blocked.
+     */
+    private fun startExternalActivitySafe(
+        intent: Intent,
+        lang: LanguageStyle
+    ): String? {
+        if (intent.resolveActivity(packageManager) == null) {
+            return when (lang) {
+                LanguageStyle.HINDI -> "इस कार्य के लिए डिवाइस पर कोई उपयुक्त ऐप उपलब्ध नहीं है सर।"
+                LanguageStyle.HINGLISH -> "इस action के लिए phone में कोई supported app नहीं मिला सर।"
+                LanguageStyle.ENGLISH -> "No installed app is available to handle this action, sir."
+            }
+        }
+
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val accessibilityService = AccessibilityBridge.getService()
+        val hasOverlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(appContext)
+        } else {
+            true
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            accessibilityService == null &&
+            !hasOverlay &&
+            !isProcessInForeground()
+        ) {
+            return when (lang) {
+                LanguageStyle.HINDI ->
+                    "बैकग्राउंड से स्क्रीन या ऐप खोलना Android द्वारा रोका गया है। कृपया Accessibility Service या Display over other apps चालू करें, या JARVIS ऐप सामने रखकर कमांड दें।"
+                LanguageStyle.HINGLISH ->
+                    "Background से app/screen खोलना Android ने रोका है। Please Accessibility Service या 'Display over other apps' चालू करें, या JARVIS app खोलकर बोलें।"
+                LanguageStyle.ENGLISH ->
+                    "Android blocked background launch. Enable Accessibility Service or 'Display over other apps', or give the command with JARVIS open."
+            }
+        }
+
+        return try {
+            val launchContext: Context = accessibilityService ?: appContext
+            launchContext.startActivity(intent)
+            null
+        } catch (e: Exception) {
+            when (lang) {
+                LanguageStyle.HINDI -> "ऐप या स्क्रीन खोलने में समस्या आई: ${e.message ?: "त्रुटि"}।"
+                LanguageStyle.HINGLISH -> "Action launch करने में problem आई: ${e.message ?: "error"}।"
+                LanguageStyle.ENGLISH -> "Failed to launch action: ${e.message ?: "error"}"
+            }
+        }
+    }
+
     override suspend fun findContact(query: String): ContactEntry? = contactResolver.findContact(query)
 
     override suspend fun findMatchingContacts(query: String): List<ContactEntry> =
@@ -183,17 +258,16 @@ class DeviceActionExecutor(
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return try {
-            appContext.startActivity(intent)
-            val msg = when (lang) {
-                LanguageStyle.HINDI -> "जी सर, $contactName के लिए SMS ऐप में ड्राफ्ट तैयार कर दिया है। कृपया Send दबाएँ।"
-                LanguageStyle.HINGLISH -> "जी सर, $contactName के लिए SMS app में message prefill कर दिया है। Send बटन दबाएँ।"
-                LanguageStyle.ENGLISH -> "Opened Messages draft for $contactName, sir. Tap Send in your messaging app."
-            }
-            ActionResult(true, "Opened SMS draft for $contactName", msg, lang, verifiedCompletion = true)
-        } catch (e: Exception) {
-            ActionResult(false, "Failed to open SMS app: ${e.message}", detectedLanguage = lang, verifiedCompletion = false)
+        val launchErr = startExternalActivitySafe(intent, lang)
+        if (launchErr != null) {
+            return ActionResult(false, launchErr, launchErr, detectedLanguage = lang, verifiedCompletion = false)
         }
+        val msg = when (lang) {
+            LanguageStyle.HINDI -> "जी सर, $contactName के लिए SMS ऐप में ड्राफ्ट तैयार कर दिया है। कृपया Send दबाएँ।"
+            LanguageStyle.HINGLISH -> "जी सर, $contactName के लिए SMS app में message prefill कर दिया है। Send बटन दबाएँ।"
+            LanguageStyle.ENGLISH -> "Opened Messages draft for $contactName, sir. Tap Send in your messaging app."
+        }
+        return ActionResult(true, "Opened SMS draft for $contactName", msg, lang, verifiedCompletion = true)
     }
 
     override fun composeEmail(
@@ -210,21 +284,16 @@ class DeviceActionExecutor(
             if (!body.isNullOrBlank()) putExtra(Intent.EXTRA_TEXT, body)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return try {
-            appContext.startActivity(intent)
-            val msg = when (lang) {
-                LanguageStyle.HINDI -> "जी सर, ईमेल ड्राफ्ट तैयार करके आपका ईमेल ऐप खोल दिया है।"
-                LanguageStyle.HINGLISH -> "जी सर, email draft तैयार करके Gmail/Email app खोल दिया है।"
-                LanguageStyle.ENGLISH -> "Opened email composer draft, sir."
-            }
-            ActionResult(true, "Opened email composer draft", msg, lang, verifiedCompletion = true)
-        } catch (_: Exception) {
-            val err = when (lang) {
-                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "इस डिवाइस पर कोई Email ऐप नहीं मिला सर।"
-                LanguageStyle.ENGLISH -> "No Email app is installed on this device, sir."
-            }
-            ActionResult(false, err, err, detectedLanguage = lang, verifiedCompletion = false)
+        val launchErr = startExternalActivitySafe(intent, lang)
+        if (launchErr != null) {
+            return ActionResult(false, launchErr, launchErr, detectedLanguage = lang, verifiedCompletion = false)
         }
+        val msg = when (lang) {
+            LanguageStyle.HINDI -> "जी सर, ईमेल ड्राफ्ट तैयार करके आपका ईमेल ऐप खोल दिया है।"
+            LanguageStyle.HINGLISH -> "जी सर, email draft तैयार करके Gmail/Email app खोल दिया है।"
+            LanguageStyle.ENGLISH -> "Opened email composer draft, sir."
+        }
+        return ActionResult(true, "Opened email composer draft", msg, lang, verifiedCompletion = true)
     }
 
     override fun openWhatsAppChat(phoneNumber: String, draftText: String?): ActionResult {
@@ -234,6 +303,7 @@ class DeviceActionExecutor(
             return ActionResult(
                 success = false,
                 message = "Invalid phone number for WhatsApp.",
+                spokenFeedback = "WhatsApp के लिए सही फोन नंबर नहीं मिला सर।",
                 verifiedCompletion = false
             )
         }
@@ -258,17 +328,18 @@ class DeviceActionExecutor(
             }
         }
 
-        return try {
-            appContext.startActivity(intent)
+        val launchErr = startExternalActivitySafe(intent, LanguageStyle.HINGLISH)
+        return if (launchErr == null) {
             ActionResult(
                 success = true,
                 message = "Opened WhatsApp chat for $waDigits",
                 verifiedCompletion = true
             )
-        } catch (e: Exception) {
+        } else {
             ActionResult(
                 success = false,
-                message = "Failed to open WhatsApp chat: ${e.message}",
+                message = launchErr,
+                spokenFeedback = launchErr,
                 verifiedCompletion = false
             )
         }
@@ -278,7 +349,9 @@ class DeviceActionExecutor(
         val service = AccessibilityBridge.getService() ?: return false
         repeat(16) {
             if (service.isWhatsAppInForeground()) {
-                if (service.prepareWhatsAppDraft(draftText)) {
+                if (service.isWhatsAppDraftStillPresent(draftText) ||
+                    service.prepareWhatsAppDraft(draftText)
+                ) {
                     return true
                 }
             }
@@ -308,45 +381,46 @@ class DeviceActionExecutor(
     ): ActionResult {
         val digits = ContactResolver.normalizeDigits(phoneNumber)
         if (digits.isEmpty()) {
-            return ActionResult(false, "Invalid phone number.", detectedLanguage = lang)
+            val err = when (lang) {
+                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "कॉल के लिए सही फोन नंबर नहीं मिला सर।"
+                LanguageStyle.ENGLISH -> "Invalid phone number."
+            }
+            return ActionResult(false, err, err, detectedLanguage = lang, verifiedCompletion = false)
         }
 
-        val hasCallPermission = ContextCompat.checkSelfPermission(
-            appContext,
-            Manifest.permission.CALL_PHONE
-        ) == PackageManager.PERMISSION_GRANTED
-
-        val action = if (hasCallPermission) Intent.ACTION_CALL else Intent.ACTION_DIAL
+        val hasPermission = hasCallPermission()
+        val action = if (hasPermission) Intent.ACTION_CALL else Intent.ACTION_DIAL
         val intent = Intent(action, Uri.parse("tel:${Uri.encode(digits)}")).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
-        return try {
-            appContext.startActivity(intent)
-            if (hasCallPermission) {
-                // Report dialing initiated honestly — never claim recipient answered
-                val spoken = JarvisResponses.initiatingCall(contactName, lang)
-                ActionResult(
-                    success = true,
-                    message = "Call initiated to $contactName ($digits)",
-                    spokenFeedback = spoken,
-                    detectedLanguage = lang,
-                    verifiedCompletion = true
-                )
-            } else {
-                val spoken = JarvisResponses.openedDialerOnly(contactName, lang)
-                ActionResult(
-                    success = true,
-                    message = "Opened dialer for $contactName ($digits); CALL_PHONE permission not granted.",
-                    spokenFeedback = spoken,
-                    detectedLanguage = lang,
-                    verifiedCompletion = true
-                )
-            }
-        } catch (e: Exception) {
-            ActionResult(
+        val launchErr = startExternalActivitySafe(intent, lang)
+        if (launchErr != null) {
+            return ActionResult(
                 success = false,
-                message = "Failed to initiate call: ${e.message}",
+                message = launchErr,
+                spokenFeedback = launchErr,
+                detectedLanguage = lang,
+                verifiedCompletion = false
+            )
+        }
+
+        return if (hasPermission) {
+            // Report dialing initiated honestly — never claim recipient answered
+            val spoken = JarvisResponses.initiatingCall(contactName, lang)
+            ActionResult(
+                success = true,
+                message = "Call initiated to $contactName ($digits)",
+                spokenFeedback = spoken,
+                detectedLanguage = lang,
+                verifiedCompletion = true
+            )
+        } else {
+            val spoken = JarvisResponses.openedDialerOnly(contactName, lang)
+            ActionResult(
+                success = true,
+                message = "Opened dialer for $contactName ($digits); CALL_PHONE permission not granted.",
+                spokenFeedback = spoken,
                 detectedLanguage = lang,
                 verifiedCompletion = false
             )
@@ -404,8 +478,8 @@ class DeviceActionExecutor(
         val intent = Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return try {
-            appContext.startActivity(intent)
+        val launchErr = startExternalActivitySafe(intent, lang)
+        return if (launchErr == null) {
             ActionResult(
                 success = true,
                 message = "Opened Contacts",
@@ -413,8 +487,8 @@ class DeviceActionExecutor(
                 detectedLanguage = lang,
                 verifiedCompletion = true
             )
-        } catch (e: Exception) {
-            ActionResult(false, "Unable to open Contacts: ${e.message}", detectedLanguage = lang)
+        } else {
+            ActionResult(false, launchErr, launchErr, detectedLanguage = lang, verifiedCompletion = false)
         }
     }
 
@@ -502,7 +576,7 @@ class DeviceActionExecutor(
                 val launch = packageManager.getLaunchIntentForPackage(match.packageName)
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    appContext.startActivity(launch)
+                    service.startActivity(launch)
                     repeat(10) {
                         if (service.getCurrentForegroundPackage() == match.packageName) return@repeat
                         delay(200L)
@@ -548,16 +622,16 @@ class DeviceActionExecutor(
         query: String,
         lang: LanguageStyle
     ): ActionResult {
-        return try {
-            appContext.startActivity(intent)
+        val launchErr = startExternalActivitySafe(intent, lang)
+        return if (launchErr == null) {
             val msg = when (lang) {
                 LanguageStyle.HINDI -> "जी सर, $targetName में \"$query\" खोज रहा हूँ।"
                 LanguageStyle.HINGLISH -> "जी सर, $targetName पर \"$query\" search कर रहा हूँ।"
                 LanguageStyle.ENGLISH -> "Searching $targetName for \"$query\", sir."
             }
             ActionResult(true, "Opened $targetName search for \"$query\"", msg, lang, verifiedCompletion = true)
-        } catch (e: Exception) {
-            ActionResult(false, "Unable to open $targetName search: ${e.message}", detectedLanguage = lang, verifiedCompletion = false)
+        } else {
+            ActionResult(false, launchErr, launchErr, detectedLanguage = lang, verifiedCompletion = false)
         }
     }
 
@@ -663,7 +737,7 @@ class DeviceActionExecutor(
         return block(service).copy(detectedLanguage = lang)
     }
 
-    private fun launchApp(appQuery: String, lang: LanguageStyle): ActionResult {
+    private suspend fun launchApp(appQuery: String, lang: LanguageStyle): ActionResult {
         val cleanQuery = appQuery.trim().lowercase(Locale.ROOT)
         val installedApps = queryLaunchableApps()
         val match = AppNameMatcher.findBestMatch(appQuery, installedApps)
@@ -700,29 +774,37 @@ class DeviceActionExecutor(
                 verifiedCompletion = false
             )
 
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return try {
-            appContext.startActivity(launchIntent)
-            ActionResult(
-                success = true,
-                message = "Opened $targetLabel ($targetPackage)",
-                spokenFeedback = JarvisResponses.openingApp(targetLabel, lang),
-                detectedLanguage = lang,
-                verifiedCompletion = true
-            )
-        } catch (e: Exception) {
-            ActionResult(
+        val launchErr = startExternalActivitySafe(launchIntent, lang)
+        if (launchErr != null) {
+            return ActionResult(
                 success = false,
-                message = "Failed to open $targetLabel: ${e.message}",
-                spokenFeedback = when (lang) {
-                    LanguageStyle.HINDI -> "माफ़ कीजिए सर, $targetLabel नहीं खुल पाया। कृपया जाँच लें कि ऐप इंस्टॉल और सक्षम है।"
-                    LanguageStyle.HINGLISH -> "$targetLabel नहीं खुल पाया। Please check करें कि app install और enabled है।"
-                    LanguageStyle.ENGLISH -> "Could not open $targetLabel. Please check if the app is installed and enabled."
-                },
+                message = "Failed to open $targetLabel: $launchErr",
+                spokenFeedback = launchErr,
                 detectedLanguage = lang,
                 verifiedCompletion = false
             )
         }
+
+        val service = AccessibilityBridge.getService()
+        var verified = service == null
+        if (service != null) {
+            repeat(4) {
+                val fg = service.getCurrentForegroundPackage()
+                if (fg == targetPackage || (fg != null && fg != appContext.packageName)) {
+                    verified = true
+                    return@repeat
+                }
+                delay(120L)
+            }
+        }
+
+        return ActionResult(
+            success = true,
+            message = "Opened $targetLabel ($targetPackage)",
+            spokenFeedback = JarvisResponses.openingApp(targetLabel, lang),
+            detectedLanguage = lang,
+            verifiedCompletion = verified
+        )
     }
 
     private fun resolveDirectWellKnownApp(normalizedQuery: String): Pair<String, String>? {
@@ -848,7 +930,7 @@ class DeviceActionExecutor(
                         LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "जी सर, volume फुल कर दिया है।"
                         LanguageStyle.ENGLISH -> "Volume set to maximum, sir."
                     }
-                    ActionResult(true, "Volume set to maximum", spoken, detectedLanguage = lang)
+                    ActionResult(true, "Volume set to maximum", spoken, detectedLanguage = lang, verifiedCompletion = true)
                 }
                 VolumeAction.SET -> {
                     val pct = (levelPercent ?: 50).coerceIn(0, 100)
@@ -868,9 +950,14 @@ class DeviceActionExecutor(
                 }
             }
         } catch (_: SecurityException) {
+            val err = when (lang) {
+                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "Do Not Disturb चालू होने के कारण आवाज़ नहीं बदली जा सकी सर।"
+                LanguageStyle.ENGLISH -> "Cannot modify volume due to Do Not Disturb policy."
+            }
             ActionResult(
                 false,
                 "Cannot modify volume due to Do Not Disturb policy.",
+                spokenFeedback = err,
                 detectedLanguage = lang,
                 verifiedCompletion = false
             )
@@ -902,7 +989,8 @@ class DeviceActionExecutor(
                         LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "जी सर, टॉर्च चालू कर दी है।"
                         LanguageStyle.ENGLISH -> "Flashlight turned on, sir."
                     },
-                    detectedLanguage = lang
+                    detectedLanguage = lang,
+                    verifiedCompletion = true
                 )
             } else {
                 ActionResult(
@@ -912,14 +1000,19 @@ class DeviceActionExecutor(
                         LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "जी सर, टॉर्च बंद कर दी है।"
                         LanguageStyle.ENGLISH -> "Flashlight turned off, sir."
                     },
-                    detectedLanguage = lang
+                    detectedLanguage = lang,
+                    verifiedCompletion = true
                 )
             }
         } catch (e: Exception) {
+            val err = when (lang) {
+                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "टॉर्च चालू या बंद नहीं हो सकी। हो सकता है कैमरा कोई और ऐप इस्तेमाल कर रहा हो।"
+                LanguageStyle.ENGLISH -> "Could not toggle flashlight. Camera may be in use by another app."
+            }
             ActionResult(
                 success = false,
                 message = "Failed to toggle flashlight: ${e.message}",
-                spokenFeedback = "Could not toggle flashlight",
+                spokenFeedback = err,
                 detectedLanguage = lang,
                 verifiedCompletion = false
             )
@@ -959,17 +1052,16 @@ class DeviceActionExecutor(
         val intent = Intent(action).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return try {
-            appContext.startActivity(intent)
-            val label = section.name.lowercase().replace('_', ' ')
-            val spoken = when (lang) {
-                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "जी सर, $label सेटिंग्स खोल रहा हूँ।"
-                LanguageStyle.ENGLISH -> "Opening $label settings, sir."
-            }
-            ActionResult(true, "Opened $label settings", spoken, detectedLanguage = lang)
-        } catch (e: Exception) {
-            ActionResult(false, "Unable to open settings: ${e.message}", detectedLanguage = lang)
+        val launchErr = startExternalActivitySafe(intent, lang)
+        if (launchErr != null) {
+            return ActionResult(false, launchErr, launchErr, detectedLanguage = lang, verifiedCompletion = false)
         }
+        val label = section.name.lowercase().replace('_', ' ')
+        val spoken = when (lang) {
+            LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "जी सर, $label सेटिंग्स खोल रहा हूँ।"
+            LanguageStyle.ENGLISH -> "Opening $label settings, sir."
+        }
+        return ActionResult(true, "Opened $label settings", spoken, detectedLanguage = lang, verifiedCompletion = true)
     }
 
     private fun getDateStatus(lang: LanguageStyle): ActionResult {
@@ -997,22 +1089,17 @@ class DeviceActionExecutor(
             putExtra(AlarmClock.EXTRA_SKIP_UI, false)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return try {
-            appContext.startActivity(intent)
-            val timeStr = String.format(Locale.US, "%02d:%02d", hour24, minute)
-            val msg = when (lang) {
-                LanguageStyle.HINDI -> "जी सर, $timeStr का अलार्म सेट करने के लिए घड़ी खोल दी है।"
-                LanguageStyle.HINGLISH -> "जी सर, $timeStr का alarm सेट कर रहा हूँ।"
-                LanguageStyle.ENGLISH -> "Setting an alarm for $timeStr, sir."
-            }
-            ActionResult(true, "Alarm configured for $timeStr", msg, detectedLanguage = lang, verifiedCompletion = true)
-        } catch (_: Exception) {
-            val err = when (lang) {
-                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "इस डिवाइस पर Clock / Alarm ऐप नहीं मिला।"
-                LanguageStyle.ENGLISH -> "No Clock app found to set an alarm."
-            }
-            ActionResult(false, err, err, detectedLanguage = lang, verifiedCompletion = false)
+        val launchErr = startExternalActivitySafe(intent, lang)
+        if (launchErr != null) {
+            return ActionResult(false, launchErr, launchErr, detectedLanguage = lang, verifiedCompletion = false)
         }
+        val timeStr = String.format(Locale.US, "%02d:%02d", hour24, minute)
+        val msg = when (lang) {
+            LanguageStyle.HINDI -> "जी सर, $timeStr का अलार्म सेट करने के लिए घड़ी खोल दी है।"
+            LanguageStyle.HINGLISH -> "जी सर, $timeStr का alarm सेट कर रहा हूँ।"
+            LanguageStyle.ENGLISH -> "Setting an alarm for $timeStr, sir."
+        }
+        return ActionResult(true, "Alarm configured for $timeStr", msg, detectedLanguage = lang, verifiedCompletion = true)
     }
 
     private fun setTimer(durationSeconds: Int, label: String?, lang: LanguageStyle): ActionResult {
@@ -1022,24 +1109,19 @@ class DeviceActionExecutor(
             putExtra(AlarmClock.EXTRA_SKIP_UI, false)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return try {
-            appContext.startActivity(intent)
-            val mins = durationSeconds / 60
-            val secs = durationSeconds % 60
-            val human = if (mins > 0) "$mins min" + (if (secs > 0) " $secs sec" else "") else "$secs sec"
-            val msg = when (lang) {
-                LanguageStyle.HINDI -> "जी सर, $human का टाइमर सेट कर रहा हूँ।"
-                LanguageStyle.HINGLISH -> "जी सर, $human का timer लगा रहा हूँ।"
-                LanguageStyle.ENGLISH -> "Starting a timer for $human, sir."
-            }
-            ActionResult(true, "Timer configured ($human)", msg, detectedLanguage = lang, verifiedCompletion = true)
-        } catch (_: Exception) {
-            val err = when (lang) {
-                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "इस डिवाइस पर Timer ऐप उपलब्ध नहीं है।"
-                LanguageStyle.ENGLISH -> "No Timer app found on this device."
-            }
-            ActionResult(false, err, err, detectedLanguage = lang, verifiedCompletion = false)
+        val launchErr = startExternalActivitySafe(intent, lang)
+        if (launchErr != null) {
+            return ActionResult(false, launchErr, launchErr, detectedLanguage = lang, verifiedCompletion = false)
         }
+        val mins = durationSeconds / 60
+        val secs = durationSeconds % 60
+        val human = if (mins > 0) "$mins min" + (if (secs > 0) " $secs sec" else "") else "$secs sec"
+        val msg = when (lang) {
+            LanguageStyle.HINDI -> "जी सर, $human का टाइमर सेट कर रहा हूँ।"
+            LanguageStyle.HINGLISH -> "जी सर, $human का timer लगा रहा हूँ।"
+            LanguageStyle.ENGLISH -> "Starting a timer for $human, sir."
+        }
+        return ActionResult(true, "Timer configured ($human)", msg, detectedLanguage = lang, verifiedCompletion = true)
     }
 
     private fun setReminder(title: String, triggerTimeMillis: Long?, lang: LanguageStyle): ActionResult {
@@ -1052,21 +1134,16 @@ class DeviceActionExecutor(
             }
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return try {
-            appContext.startActivity(intent)
-            val msg = when (lang) {
-                LanguageStyle.HINDI -> "जी सर, \"$title\" का रिमाइंडर सेव करने के लिए कैलेंडर खोल दिया है।"
-                LanguageStyle.HINGLISH -> "जी सर, \"$title\" का reminder save करने के लिए Calendar खोल दिया है।"
-                LanguageStyle.ENGLISH -> "Opened Calendar reminder for \"$title\", sir. Tap Save to confirm."
-            }
-            ActionResult(true, "Prepared reminder: \"$title\"", msg, detectedLanguage = lang, verifiedCompletion = true)
-        } catch (_: Exception) {
-            val err = when (lang) {
-                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "रिमाइंडर बनाने के लिए Calendar ऐप नहीं मिला।"
-                LanguageStyle.ENGLISH -> "No Calendar app found to create a reminder."
-            }
-            ActionResult(false, err, err, detectedLanguage = lang, verifiedCompletion = false)
+        val launchErr = startExternalActivitySafe(intent, lang)
+        if (launchErr != null) {
+            return ActionResult(false, launchErr, launchErr, detectedLanguage = lang, verifiedCompletion = false)
         }
+        val msg = when (lang) {
+            LanguageStyle.HINDI -> "जी सर, \"$title\" का रिमाइंडर सेव करने के लिए कैलेंडर खोल दिया है।"
+            LanguageStyle.HINGLISH -> "जी सर, \"$title\" का reminder save करने के लिए Calendar खोल दिया है।"
+            LanguageStyle.ENGLISH -> "Opened Calendar reminder for \"$title\", sir. Tap Save to confirm."
+        }
+        return ActionResult(true, "Prepared reminder: \"$title\"", msg, detectedLanguage = lang, verifiedCompletion = true)
     }
 
     private fun adjustBrightness(
@@ -1195,24 +1272,26 @@ class DeviceActionExecutor(
             Uri.parse("geo:0,0?q=${Uri.encode(cleanDest)}")
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-        return try {
-            try {
-                appContext.startActivity(navIntent)
-            } catch (_: Exception) {
-                appContext.startActivity(geoFallback)
+        val launchErr = startExternalActivitySafe(navIntent, lang)
+            ?: return run {
+                val msg = when (lang) {
+                    LanguageStyle.HINDI -> "जी सर, \"$cleanDest\" का नेविगेशन गूगल मैप्स पर शुरू कर रहा हूँ।"
+                    LanguageStyle.HINGLISH -> "जी सर, Google Maps पर \"$cleanDest\" का navigation चालू कर रहा हूँ।"
+                    LanguageStyle.ENGLISH -> "Starting Maps navigation to $cleanDest, sir."
+                }
+                ActionResult(true, "Opened navigation to $cleanDest", msg, detectedLanguage = lang, verifiedCompletion = true)
             }
+
+        val fallbackErr = startExternalActivitySafe(geoFallback, lang)
+        return if (fallbackErr == null) {
             val msg = when (lang) {
-                LanguageStyle.HINDI -> "जी सर, \"$cleanDest\" का नेविगेशन गूगल मैप्स पर शुरू कर रहा हूँ।"
-                LanguageStyle.HINGLISH -> "जी सर, Google Maps पर \"$cleanDest\" का navigation चालू कर रहा हूँ।"
+                LanguageStyle.HINDI -> "जी सर, \"$cleanDest\" का नेविगेशन मैप्स पर शुरू कर रहा हूँ।"
+                LanguageStyle.HINGLISH -> "जी सर, Maps पर \"$cleanDest\" का navigation चालू कर रहा हूँ।"
                 LanguageStyle.ENGLISH -> "Starting Maps navigation to $cleanDest, sir."
             }
             ActionResult(true, "Opened navigation to $cleanDest", msg, detectedLanguage = lang, verifiedCompletion = true)
-        } catch (_: Exception) {
-            val err = when (lang) {
-                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "नेविगेशन के लिए Maps ऐप उपलब्ध नहीं है।"
-                LanguageStyle.ENGLISH -> "No Maps application is available for navigation."
-            }
-            ActionResult(false, err, err, detectedLanguage = lang, verifiedCompletion = false)
+        } else {
+            ActionResult(false, launchErr, fallbackErr, detectedLanguage = lang, verifiedCompletion = false)
         }
     }
 }

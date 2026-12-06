@@ -13,7 +13,8 @@ sealed interface ConversationState {
     data class AwaitingRecipient(
         val actionKind: PendingActionKind,
         val pendingMessage: String?,
-        val language: LanguageStyle
+        val language: LanguageStyle,
+        val chatOnly: Boolean = false
     ) : ConversationState
 
     data class AwaitingContactChoice(

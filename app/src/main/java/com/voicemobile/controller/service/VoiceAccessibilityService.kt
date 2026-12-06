@@ -266,7 +266,7 @@ class VoiceAccessibilityService : AccessibilityService() {
         val composer = findWhatsAppComposerNode() ?: return false
         composer.refresh()
         val currentText = composer.text?.toString()?.trim().orEmpty()
-        return currentText == expectedDraft.trim()
+        return currentText.equals(expectedDraft.trim(), ignoreCase = true)
     }
 
     fun hasEditableInput(): Boolean {

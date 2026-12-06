@@ -290,6 +290,7 @@ class ConversationManager(
             }
             val candidateQuery = when (command) {
                 is VoiceCommand.SendWhatsAppMessage -> command.contactQuery
+                is VoiceCommand.OpenWhatsAppChat -> command.contactQuery
                 is VoiceCommand.CallContact -> command.contactQuery
                 is VoiceCommand.Unknown -> rawTrimmed
                 else -> ""
@@ -297,12 +298,21 @@ class ConversationManager(
 
             if (candidateQuery.isNotEmpty()) {
                 return when (currentState.actionKind) {
-                    PendingActionKind.WHATSAPP_MESSAGE -> handleSendWhatsApp(
-                        VoiceCommand.SendWhatsAppMessage(candidateQuery, currentState.pendingMessage),
-                        lang,
-                        stages,
-                        onPermissionRequired
-                    )
+                    PendingActionKind.WHATSAPP_MESSAGE -> if (currentState.chatOnly) {
+                        handleOpenWhatsAppChatOnly(
+                            VoiceCommand.OpenWhatsAppChat(candidateQuery),
+                            lang,
+                            stages,
+                            onPermissionRequired
+                        )
+                    } else {
+                        handleSendWhatsApp(
+                            VoiceCommand.SendWhatsAppMessage(candidateQuery, currentState.pendingMessage),
+                            lang,
+                            stages,
+                            onPermissionRequired
+                        )
+                    }
                     PendingActionKind.PHONE_CALL -> handleCallContact(
                         VoiceCommand.CallContact(candidateQuery),
                         lang,
@@ -396,7 +406,7 @@ class ConversationManager(
             }
             if (command is VoiceCommand.ConfirmAction) {
                 updateState(ConversationState.Idle)
-                return executeConfirmedWhatsAppSend(currentState, lang, stages, onAnnounce)
+                return executeConfirmedWhatsAppSend(currentState, lang, stages, onAnnounce, onPermissionRequired)
             }
             if (command is VoiceCommand.Unknown) {
                 // Preserve confirmation state & clarify
@@ -411,7 +421,11 @@ class ConversationManager(
                 updateState(ConversationState.Idle)
                 stages.add("Permission Check")
                 stages.add("Execution")
-                onAnnounce(JarvisResponses.initiatingCall(currentState.contactName, lang), lang)
+                if (!gateway.hasCallPermission()) {
+                    onPermissionRequired("CALL_PHONE")
+                } else {
+                    onAnnounce(JarvisResponses.initiatingCall(currentState.contactName, lang), lang)
+                }
                 return gateway.placeCall(currentState.phoneNumber, currentState.contactName, lang)
             }
             if (command is VoiceCommand.Unknown) {
@@ -636,6 +650,22 @@ class ConversationManager(
                 LanguageStyle.ENGLISH -> "WhatsApp is not installed on this device, sir."
             }
             return ActionResult(false, msg, msg, lang, verifiedCompletion = false)
+        }
+        if (command.contactQuery.isBlank()) {
+            updateState(
+                ConversationState.AwaitingRecipient(
+                    actionKind = PendingActionKind.WHATSAPP_MESSAGE,
+                    pendingMessage = null,
+                    language = lang,
+                    chatOnly = true
+                )
+            )
+            val ask = when (lang) {
+                LanguageStyle.HINDI -> "जी सर, किस कॉन्टैक्ट की WhatsApp चैट खोलनी है?"
+                LanguageStyle.HINGLISH -> "जी सर, किस contact की WhatsApp chat खोलनी है?"
+                LanguageStyle.ENGLISH -> "Which contact's WhatsApp chat would you like to open, sir?"
+            }
+            return ActionResult(true, ask, ask, lang, verifiedCompletion = true)
         }
         val matches = gateway.findMatchingContacts(command.contactQuery)
         if (matches.isEmpty()) {
@@ -879,14 +909,26 @@ class ConversationManager(
         pending: ConversationState.AwaitingSendConfirmation,
         lang: LanguageStyle,
         stages: MutableList<String>,
-        onAnnounce: suspend (String, LanguageStyle) -> Unit
+        onAnnounce: suspend (String, LanguageStyle) -> Unit,
+        onPermissionRequired: (String) -> Unit = {}
     ): ActionResult {
         stages.add("Execution")
-        onAnnounce(JarvisResponses.openingWhatsAppChat(pending.contactName, lang), lang)
-
         val openResult = gateway.openWhatsAppChat(pending.phoneNumber, pending.messageText)
         if (!openResult.success) {
             return openResult.copy(detectedLanguage = lang, verifiedCompletion = false)
+        }
+        onAnnounce(JarvisResponses.openingWhatsAppChat(pending.contactName, lang), lang)
+
+        if (!gateway.isAccessibilityEnabled()) {
+            onPermissionRequired("ACCESSIBILITY")
+            val msg = JarvisResponses.messagePreparedOnly(pending.contactName, lang)
+            return ActionResult(
+                success = true,
+                message = "Opened WhatsApp chat for ${pending.contactName} with drafted message (Accessibility Service off — manual Send required).",
+                spokenFeedback = msg,
+                detectedLanguage = lang,
+                verifiedCompletion = false
+            )
         }
 
         // Prefill via Accessibility if available, then attempt verified send

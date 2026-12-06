@@ -9,6 +9,8 @@ import com.voicemobile.controller.domain.parser.ContactEntry
  */
 interface AssistantGateway {
     fun hasContactsPermission(): Boolean
+    fun hasCallPermission(): Boolean = true
+    fun isAccessibilityEnabled(): Boolean = true
     suspend fun findContact(query: String): ContactEntry?
     suspend fun findMatchingContacts(query: String): List<ContactEntry>
     fun isWhatsAppInstalled(): Boolean

@@ -536,7 +536,12 @@ object VoiceCommandParser {
                 return VoiceCommand.OpenSettings(SettingsSection.MOBILE_DATA)
             }
         }
-        if (text in setOf("settings", "open settings", "settings kholo", "kholo settings", "सेटिंग्स", "सेटिंग्स खोलो")) {
+        if (text in setOf(
+                "settings", "open settings", "settings kholo", "kholo settings",
+                "settings mein jao", "settings me jao", "go to settings",
+                "सेटिंग्स", "सेटिंग्स खोलो", "सेटिंग्स में जाओ", "सेटिंग में जाओ"
+            )
+        ) {
             return VoiceCommand.OpenSettings(SettingsSection.GENERAL)
         }
         return null
@@ -641,25 +646,31 @@ object VoiceCommandParser {
     }
 
     private fun parseOpenApp(text: String): VoiceCommand.OpenApp? {
+        val nonAppNavTargets = setOf(
+            "home", "home screen", "back", "piche", "peeche", "recent", "recents",
+            "recent apps", "notification", "notifications", "होम", "होम स्क्रीन", "वापस", "पीछे"
+        )
         val prefixPatterns = listOf(
-            Regex("""^(?:open|launch|start|run)\s+(?:the\s+|app\s+)?(.+?)(?:\s+app)?$"""),
+            Regex("""^(?:open|launch|start|run|go\s+to|switch\s+to|jump\s+to)\s+(?:the\s+|app\s+)?(.+?)(?:\s+app)?$"""),
             Regex("""^(?:kholo|chalu\s+karo|chalao|खोलो|चालू\s+करो|चलाओ)\s+(.+?)(?:\s+(?:app|ऐप))?$""")
         )
         for (pattern in prefixPatterns) {
             pattern.find(text)?.let { match ->
                 val app = cleanTarget(match.groupValues[1])
-                if (app.isNotEmpty()) return VoiceCommand.OpenApp(app)
+                if (app.isNotEmpty() && app !in nonAppNavTargets) return VoiceCommand.OpenApp(app)
             }
         }
 
         val suffixPatterns = listOf(
-            Regex("""^(.+?)\s+(?:(?:app|ऐप)\s+)?(?:(?:ko|को)\s+)?(?:kholo|open\s+karo|launch\s+karo|start\s+karo|chalu\s+karo|chalao)$"""),
-            Regex("""^(.+?)\s+(?:(?:app|ऐप)\s+)?(?:(?:ko|को)\s+)?(?:खोलो|ओपन\s+करो|लॉन्च\s+करो|स्टार्ट\s+करो|चालू\s+करो|चलाओ)$""")
+            Regex("""^(.+?)\s+(?:(?:app|ऐप)\s+)?(?:(?:ko|को|mein|me|pe|par|में|पे|पर)\s+)?(?:kholo|open\s+karo|launch\s+karo|start\s+karo|chalu\s+karo|chalao)$"""),
+            Regex("""^(.+?)\s+(?:(?:app|ऐप)\s+)?(?:(?:mein|me|pe|par)\s+jao)$"""),
+            Regex("""^(.+?)\s+(?:(?:app|ऐप)\s+)?(?:(?:ko|को|में|पे|पर)\s+)?(?:खोलो|ओपन\s+करो|लॉन्च\s+करो|स्टार्ट\s+करो|चालू\s+करो|चलाओ)$"""),
+            Regex("""^(.+?)\s+(?:(?:app|ऐप)\s+)?(?:(?:में|पे|पर)\s+जाओ)$""")
         )
         for (pattern in suffixPatterns) {
             pattern.find(text)?.let { match ->
                 val app = cleanTarget(match.groupValues[1])
-                if (app.isNotEmpty()) return VoiceCommand.OpenApp(app)
+                if (app.isNotEmpty() && app !in nonAppNavTargets) return VoiceCommand.OpenApp(app)
             }
         }
 

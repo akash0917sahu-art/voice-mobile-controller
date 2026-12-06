@@ -863,19 +863,30 @@ object SemanticIntentAnalyzer {
         norm: String,
         lastContactName: String?
     ): VoiceCommand.OpenWhatsAppChat? {
-        Regex("""^(?:open\s+)?(.+?)(?:'s|s)?\s+(?:ka|ki|के|का)?\s*(?:whatsapp\s+)?chat\s+(?:kholo|open|dikhao|खोलो)$""", RegexOption.IGNORE_CASE)
+        val genericContactPlaceholders = setOf(
+            "someone", "anyone", "a contact", "contact", "person", "kisi", "kisi ka",
+            "kisi vyakti", "किसी", "किसी व्यक्ति", "किसी कॉन्टैक्ट"
+        )
+        Regex("""^(?:open\s+)?(.+?)(?:'s|s)?\s+(?:ka|ki|ke|के|का|की)?\s*(?:(?:whatsapp|व्हाट्सएप)\s+)?(?:chat|चैट)\s+(?:kholo|open(?:\s+karo)?|dikhao|खोलो|ओपन\s+करो|दिखाओ)$""", RegexOption.IGNORE_CASE)
             .find(raw.trim().trimEnd('.', '।'))?.let { m ->
                 var cand = m.groupValues[1]
-                    .replace(Regex("""^(?:whatsapp\s+(?:par|pe|mein|on)?\s*)""", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("""^(?:whatsapp|व्हाट्सएप)\s+(?:par|pe|mein|me|on|पर|पे|में)\s*""", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("""\b(?:on\s+whatsapp|whatsapp)\b""", RegexOption.IGNORE_CASE), "")
                     .trim()
+                if (cand.lowercase(Locale.ROOT) in genericContactPlaceholders) {
+                    return VoiceCommand.OpenWhatsAppChat("")
+                }
                 if (cand.lowercase(Locale.ROOT) in recipientPronouns && !lastContactName.isNullOrBlank()) {
                     cand = lastContactName
                 }
                 if (cand.isNotBlank()) return VoiceCommand.OpenWhatsAppChat(cand)
             }
-        Regex("""^(?:open|kholo)\s+(?:whatsapp\s+)?chat\s+(?:of|for|with)?\s*(.+)$""", RegexOption.IGNORE_CASE)
+        Regex("""^(?:open|kholo|खोलो)\s+(?:whatsapp\s+|व्हाट्सएप\s+)?(?:chat|चैट)\s+(?:of|for|with|की|का)?\s*(.+)$""", RegexOption.IGNORE_CASE)
             .find(raw.trim().trimEnd('.', '।'))?.let { m ->
                 var cand = m.groupValues[1].trim()
+                if (cand.lowercase(Locale.ROOT) in genericContactPlaceholders) {
+                    return VoiceCommand.OpenWhatsAppChat("")
+                }
                 if (cand.lowercase(Locale.ROOT) in recipientPronouns && !lastContactName.isNullOrBlank()) {
                     cand = lastContactName
                 }
@@ -1165,7 +1176,15 @@ object SemanticIntentAnalyzer {
                 if (cand.lowercase(Locale.ROOT) in recipientPronouns && !lastContactName.isNullOrBlank()) {
                     cand = lastContactName
                 }
-                val body = m.groupValues[2].trim()
+                val body = m.groupValues[2]
+                    .replace(
+                        Regex(
+                            """^(?:on\s+|via\s+)?(?:whatsapp|व्हाट्सएप)\s+(?:par|pe|mein|me|पर|पे|में)\s+""",
+                            RegexOption.IGNORE_CASE
+                        ),
+                        ""
+                    )
+                    .trim()
                 val bodyLower = body.lowercase(Locale.ROOT)
                 if (cand.isNotBlank() &&
                     body.isNotBlank() &&
@@ -1184,7 +1203,8 @@ object SemanticIntentAnalyzer {
             norm.contains("karo") || norm.contains("kar do") || norm.contains("kardo") ||
             norm.contains("karna") || norm.contains("bol do") || norm.contains("keh do") ||
             norm.contains("bolo") || norm.contains("text") || norm.contains("भेज") ||
-            norm.contains("करो") || norm.contains("करना")
+            norm.contains("करो") || norm.contains("करना") || norm.contains("बोल") ||
+            norm.contains("कह")
 
         if (!hasWhatsApp && !(hasMsgWord && hasSendVerb)) return null
         if (norm in setOf("open whatsapp", "whatsapp kholo", "whatsapp open", "whatsapp", "व्हाट्सएप खोलो")) return null
@@ -1211,12 +1231,11 @@ object SemanticIntentAnalyzer {
         val cleanedForRecipient = workingRaw
             .replace(
                 Regex(
-                    """\b(?:on|via|through|using)?\s*whatsapp\s*(?:khol\s*kar|kholkar|khol\s*ke|open\s+kar\s*ke|par|pe|mein|me|message|msg)?\b(?:\s*(?:खोलकर|खोल\s*कर|पर|में|पे))?""",
+                    """(?:\bon\s+|\bvia\s+|\bthrough\s+|\busing\s+)?(?:whatsapp|व्हाट्सएप)(?:\s+(?:khol\s*kar|kholkar|khol\s*ke|open\s+kar\s*ke|par|pe|mein|me|message|msg|खोलकर|खोल\s*कर|पर|में|पे))*""",
                     RegexOption.IGNORE_CASE
                 ),
                 " "
             )
-            .replace(Regex("""व्हाट्सएप\s*(?:खोलकर|खोल\s*कर|पर|में|पे)?"""), " ")
             .replace(Regex("""(?:खोलकर|kholkar)\s*"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()

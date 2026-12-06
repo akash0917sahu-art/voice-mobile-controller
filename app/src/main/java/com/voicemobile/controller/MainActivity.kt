@@ -208,9 +208,19 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
     }
 
     LaunchedEffect(permissionRequestNeeded) {
-        if (permissionRequestNeeded == "READ_CONTACTS") {
-            requestContactsAndCall()
-            viewModel.consumePermissionRequest()
+        when (permissionRequestNeeded) {
+            "READ_CONTACTS", "CALL_PHONE" -> {
+                requestContactsAndCall()
+                viewModel.consumePermissionRequest()
+            }
+            "ACCESSIBILITY_SETTINGS" -> {
+                openAccessibilitySettings()
+                viewModel.consumePermissionRequest()
+            }
+            "OVERLAY_SETTINGS" -> {
+                openOverlaySettings()
+                viewModel.consumePermissionRequest()
+            }
         }
     }
 

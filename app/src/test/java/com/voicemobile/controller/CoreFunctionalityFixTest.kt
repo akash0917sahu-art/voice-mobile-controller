@@ -26,6 +26,8 @@ class CoreFunctionalityFixTest {
     private class CoreFakeGateway : AssistantGateway {
         val executed = mutableListOf<VoiceCommand>()
         val openedChats = mutableListOf<Pair<String, String?>>()
+        var callPermissionGranted = true
+        var accessibilityServiceEnabled = true
 
         private val contacts = listOf(
             ContactEntry("Suraj Bhai", "+919876543210"),
@@ -33,6 +35,8 @@ class CoreFunctionalityFixTest {
         )
 
         override fun hasContactsPermission(): Boolean = true
+        override fun hasCallPermission(): Boolean = callPermissionGranted
+        override fun isAccessibilityEnabled(): Boolean = accessibilityServiceEnabled
         override suspend fun findContact(query: String): ContactEntry? = ContactMatcher.findBestMatch(query, contacts)
         override suspend fun findMatchingContacts(query: String): List<ContactEntry> = ContactMatcher.findAllMatches(query, contacts)
         override fun isWhatsAppInstalled(): Boolean = true
@@ -173,5 +177,67 @@ class CoreFunctionalityFixTest {
         )
         assertEquals("OpenApp", debug.detectedIntent)
         assertEquals("Ready (Hindi + English)", debug.ttsStatus)
+    }
+
+    @Test
+    fun `hindi mein jao, WhatsApp chat commands, and permission-aware execution flows work cleanly`() = runTest {
+        // 1. All app launch phrasings including "WhatsApp में जाओ" & "Settings में जाओ"
+        assertEquals(VoiceCommand.OpenApp("whatsapp"), SemanticIntentAnalyzer.analyze("WhatsApp में जाओ।").command)
+        assertEquals(VoiceCommand.OpenApp("whatsapp"), SemanticIntentAnalyzer.analyze("WhatsApp खोलो।").command)
+        assertEquals(VoiceCommand.OpenApp("whatsapp"), SemanticIntentAnalyzer.analyze("Open WhatsApp.").command)
+        assertEquals(VoiceCommand.OpenApp("whatsapp"), SemanticIntentAnalyzer.analyze("Jarvis WhatsApp chalao.").command)
+        assertEquals(VoiceCommand.OpenApp("chrome"), SemanticIntentAnalyzer.analyze("Chrome mein jao").command)
+        assertEquals(VoiceCommand.OpenApp("youtube"), SemanticIntentAnalyzer.analyze("Go to YouTube").command)
+        assertEquals(VoiceCommand.OpenSettings(SettingsSection.GENERAL), SemanticIntentAnalyzer.analyze("Settings में जाओ।").command)
+
+        val gateway = CoreFakeGateway()
+        val manager = ConversationManager(gateway)
+
+        // 2. "Suraj Bhai को WhatsApp पर मैसेज भेजो" does not leak "पर" into body and prompts cleanly
+        val waPrompt = manager.handleUtterance("Suraj Bhai को WhatsApp पर मैसेज भेजो।")
+        assertTrue(waPrompt.success)
+        assertTrue(manager.state.value is ConversationState.AwaitingMessageBody)
+        assertEquals("Suraj Bhai", (manager.state.value as ConversationState.AwaitingMessageBody).contactName)
+        manager.clearMemory()
+
+        // 3. "WhatsApp पर Suraj Bhai की चैट खोलो" opens Suraj Bhai's WhatsApp chat directly
+        val directChat = manager.handleUtterance("WhatsApp पर Suraj Bhai की चैट खोलो।")
+        assertTrue(directChat.success)
+        assertTrue(directChat.verifiedCompletion)
+        assertEquals("+919876543210", gateway.openedChats.last().first)
+
+        // 4. Generic "WhatsApp पर किसी व्यक्ति की चैट खोलो" asks who, then opens selected contact
+        val askWho = manager.handleUtterance("WhatsApp पर किसी व्यक्ति की चैट खोलो।")
+        assertTrue(askWho.success)
+        assertTrue(manager.state.value is ConversationState.AwaitingRecipient)
+        val followUpChat = manager.handleUtterance("Suraj Bhai")
+        assertTrue(followUpChat.success)
+        assertEquals(2, gateway.openedChats.size)
+
+        // 5. "Suraj Bhai को कॉल करो" when CALL_PHONE missing emits permission request and skips false call announcement
+        gateway.callPermissionGranted = false
+        val requestedPermissions = mutableListOf<String>()
+        val announcements = mutableListOf<String>()
+        val callAsk = manager.handleUtterance("Suraj Bhai को कॉल करो।")
+        assertTrue(callAsk.success)
+        assertTrue(manager.state.value is ConversationState.AwaitingCallConfirmation)
+        manager.handleUtterance(
+            "Haan call karo",
+            onAnnounce = { msg, _ -> announcements.add(msg) },
+            onPermissionRequired = { perm -> requestedPermissions.add(perm) }
+        )
+        assertTrue("Expected CALL_PHONE permission prompt", requestedPermissions.contains("CALL_PHONE"))
+        assertTrue("Expected no premature calling announcement without CALL_PHONE", announcements.isEmpty())
+
+        // 6. WhatsApp send when Accessibility is disabled requests ACCESSIBILITY and does not claim verified send
+        gateway.accessibilityServiceEnabled = false
+        manager.clearMemory()
+        manager.handleUtterance("Suraj Bhai को WhatsApp पर hello बोलो")
+        val waSendNoAcc = manager.handleUtterance(
+            "Haan bhej do",
+            onPermissionRequired = { perm -> requestedPermissions.add(perm) }
+        )
+        assertFalse(waSendNoAcc.verifiedCompletion)
+        assertTrue("Expected ACCESSIBILITY permission signal", requestedPermissions.contains("ACCESSIBILITY"))
     }
 }
