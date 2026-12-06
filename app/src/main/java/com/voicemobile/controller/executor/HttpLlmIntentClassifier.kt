@@ -13,6 +13,7 @@ import com.voicemobile.controller.domain.model.VolumeAction
 import com.voicemobile.controller.domain.parser.IntentLlmClient
 import com.voicemobile.controller.domain.parser.SemanticParseResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,7 +46,8 @@ class HttpLlmIntentClassifier(
     private val modelProvider: () -> String,
     private val baseUrlProvider: () -> String,
     private val enabledProvider: () -> Boolean,
-    private val networkChecker: () -> Boolean
+    private val networkChecker: () -> Boolean,
+    private val httpTransport: ((endpoint: String, headers: Map<String, String>, body: String) -> Pair<Int, String>)? = null
 ) : IntentLlmClient {
 
     private val _diagnostics = MutableStateFlow(AiDiagnostics())
@@ -180,9 +182,10 @@ class HttpLlmIntentClassifier(
 
     private class HttpStatusException(val code: Int) : IllegalStateException("HTTP $code")
 
-    private fun callGemini(apiKey: String, model: String, prompt: String): String? {
+    private suspend fun callGemini(apiKey: String, model: String, prompt: String): String? {
+        val safeModel = UriSafe.encodeSegment(model)
         val endpoint =
-            "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+            "https://generativelanguage.googleapis.com/v1beta/models/$safeModel:generateContent?key=$apiKey"
         val requestBody = JSONObject().apply {
             put(
                 "contents",
@@ -202,40 +205,31 @@ class HttpLlmIntentClassifier(
             )
         }.toString()
 
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 4500
-            readTimeout = 6500
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-        }
-
-        try {
-            conn.outputStream.bufferedWriter().use { it.write(requestBody) }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw HttpStatusException(code)
-            }
-            val responseText = conn.inputStream.bufferedReader().use { it.readText() }
-            val root = JSONObject(responseText)
-            val candidates = root.optJSONArray("candidates") ?: return null
-            if (candidates.length() == 0) return null
-            return candidates.getJSONObject(0)
-                .getJSONObject("content")
-                .getJSONArray("parts")
-                .getJSONObject(0)
-                .getString("text")
-        } finally {
-            conn.disconnect()
-        }
+        val responseText = executePostWithRetry(
+            endpoint = endpoint,
+            headers = mapOf("Content-Type" to "application/json"),
+            body = requestBody
+        )
+        val root = JSONObject(responseText)
+        val candidates = root.optJSONArray("candidates") ?: return null
+        if (candidates.length() == 0) return null
+        return candidates.getJSONObject(0)
+            .getJSONObject("content")
+            .getJSONArray("parts")
+            .getJSONObject(0)
+            .getString("text")
     }
 
-    private fun callOpenAiCompatible(
+    private suspend fun callOpenAiCompatible(
         endpoint: String,
         apiKey: String,
         model: String,
         prompt: String
     ): String? {
+        val cleanUrl = endpoint.trim()
+        require(cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://localhost") || cleanUrl.startsWith("http://127.0.0.1")) {
+            "Unsafe non-HTTPS AI endpoint rejected."
+        }
         val requestBody = JSONObject().apply {
             put("model", model)
             put("temperature", 0.15)
@@ -250,31 +244,87 @@ class HttpLlmIntentClassifier(
             )
         }.toString()
 
+        val responseText = executePostWithRetry(
+            endpoint = cleanUrl,
+            headers = mapOf(
+                "Content-Type" to "application/json",
+                "Authorization" to "Bearer $apiKey"
+            ),
+            body = requestBody
+        )
+        val root = JSONObject(responseText)
+        val choices = root.optJSONArray("choices") ?: return null
+        if (choices.length() == 0) return null
+        return choices.getJSONObject(0)
+            .getJSONObject("message")
+            .getString("content")
+    }
+
+    /**
+     * Performs at most 1 retry with brief backoff strictly on transient 5xx or socket timeouts,
+     * never retrying authentication (401/403) or rate-limit (429) responses.
+     */
+    private suspend fun executePostWithRetry(
+        endpoint: String,
+        headers: Map<String, String>,
+        body: String
+    ): String {
+        var lastException: Exception? = null
+        for (attempt in 0..1) {
+            try {
+                val (code, responseText) = if (httpTransport != null) {
+                    httpTransport.invoke(endpoint, headers, body)
+                } else {
+                    performHttpPost(endpoint, headers, body)
+                }
+                if (code in 200..299) {
+                    return responseText
+                }
+                val httpEx = HttpStatusException(code)
+                if (code in 500..599 && attempt == 0) {
+                    lastException = httpEx
+                    delay(350L)
+                    continue
+                }
+                throw httpEx
+            } catch (e: SocketTimeoutException) {
+                lastException = e
+                if (attempt == 0) {
+                    delay(350L)
+                    continue
+                }
+                throw e
+            }
+        }
+        throw (lastException ?: IllegalStateException("AI request failed"))
+    }
+
+    private fun performHttpPost(
+        endpoint: String,
+        headers: Map<String, String>,
+        body: String
+    ): Pair<Int, String> {
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 4500
-            readTimeout = 6500
+            readTimeout = 7000
             doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Authorization", "Bearer $apiKey")
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
-
-        try {
-            conn.outputStream.bufferedWriter().use { it.write(requestBody) }
+        return try {
+            conn.outputStream.bufferedWriter().use { it.write(body) }
             val code = conn.responseCode
-            if (code !in 200..299) {
-                throw HttpStatusException(code)
-            }
-            val responseText = conn.inputStream.bufferedReader().use { it.readText() }
-            val root = JSONObject(responseText)
-            val choices = root.optJSONArray("choices") ?: return null
-            if (choices.length() == 0) return null
-            return choices.getJSONObject(0)
-                .getJSONObject("message")
-                .getString("content")
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            code to text
         } finally {
             conn.disconnect()
         }
+    }
+
+    private object UriSafe {
+        fun encodeSegment(raw: String): String =
+            raw.trim().replace(Regex("""[^\w.-]"""), "")
     }
 
     private fun buildPrompt(
@@ -315,16 +365,26 @@ class HttpLlmIntentClassifier(
             .removeSuffix("```")
             .trim()
 
-        val obj = JSONObject(cleaned)
+        val obj = try {
+            JSONObject(cleaned)
+        } catch (_: Exception) {
+            return null
+        }
         val intent = obj.optString("intent", "UNKNOWN").uppercase(Locale.ROOT)
-        val app = obj.optString("app").takeIf { it.isNotBlank() && it != "null" }
-        val contact = obj.optString("contact").takeIf { it.isNotBlank() && it != "null" }
-        val message = obj.optString("message").takeIf { it.isNotBlank() && it != "null" }
-        val query = obj.optString("query").takeIf { it.isNotBlank() && it != "null" }
-        val direction = obj.optString("direction").takeIf { it.isNotBlank() && it != "null" }
-        val section = obj.optString("section").takeIf { it.isNotBlank() && it != "null" }
-        val city = obj.optString("city").takeIf { it.isNotBlank() && it != "null" }
-        val reply = obj.optString("reply").takeIf { it.isNotBlank() && it != "null" }
+        fun safeField(key: String): String? = obj.optString(key)
+            .takeIf { it.isNotBlank() && it != "null" }
+            ?.takeUnless { v ->
+                val lower = v.lowercase(Locale.ROOT)
+                lower.contains("rm -rf") || lower.startsWith("su -c") || lower.startsWith("sh -c")
+            }
+        val app = safeField("app")
+        val contact = safeField("contact")
+        val message = safeField("message")
+        val query = safeField("query")
+        val direction = safeField("direction")
+        val section = safeField("section")
+        val city = safeField("city")
+        val reply = safeField("reply")
 
         val command: VoiceCommand = when (intent) {
             "OPEN_APP" -> app?.let { VoiceCommand.OpenApp(it) } ?: VoiceCommand.Unknown(cleaned)

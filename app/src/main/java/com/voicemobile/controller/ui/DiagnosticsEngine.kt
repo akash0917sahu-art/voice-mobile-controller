@@ -43,6 +43,7 @@ data class SystemDiagnosticsSnapshot(
  * Never exposes API keys or private message tokens unnecessarily.
  */
 data class CommandDebugSnapshot(
+    val executionId: String = "—",
     val recognizedText: String = "",
     val detectedLanguage: String = "HINGLISH",
     val detectedIntent: String = "Idle",

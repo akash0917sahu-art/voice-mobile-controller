@@ -148,6 +148,7 @@ fun DiagnosticsScreen(
                             Text("Retry", style = MaterialTheme.typography.labelMedium)
                         }
                     }
+                    DebugSnapshotRow("executionId", debugSnapshot.executionId)
                     DebugSnapshotRow("recognizedText", debugSnapshot.recognizedText.ifBlank { "(none yet)" })
                     DebugSnapshotRow("detectedLanguage", debugSnapshot.detectedLanguage)
                     DebugSnapshotRow("detectedIntent", debugSnapshot.detectedIntent)

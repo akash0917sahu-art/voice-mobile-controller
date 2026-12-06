@@ -42,6 +42,8 @@ import com.voicemobile.controller.voice.VoiceErrorReport
 import com.voicemobile.controller.voice.VoiceLanguage
 import com.voicemobile.controller.voice.VoiceListenerManager
 import com.voicemobile.controller.voice.VoiceSessionStateMachine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -101,6 +103,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastVoiceTranscript: String = ""
     private var lastVoiceTranscriptAtMillis: Long = 0L
     private var lastRetryableCommand: String = ""
+    private var activeCommandJob: Job? = null
 
     private lateinit var voiceListener: VoiceListenerManager
     private lateinit var ttsManager: TtsFeedbackManager
@@ -576,6 +579,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun cancelActiveCommand() {
+        activeCommandJob?.cancel()
+        activeCommandJob = null
+        _isThinking.value = false
+        ttsManager.stop()
+        conversationManager.resetConversation()
+        _lastParsedSummary.value = "Command cancelled"
+    }
+
     fun processCommand(rawInput: String, fromVoiceInput: Boolean = false) {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
@@ -595,7 +607,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         _lastParsedSummary.value = "Analyzing..."
 
-        viewModelScope.launch {
+        activeCommandJob?.cancel()
+        activeCommandJob = viewModelScope.launch {
             _isThinking.value = true
             try {
                 var announced = false
@@ -644,6 +657,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _lastParsedSummary.value = summary
 
                 _debugSnapshot.value = CommandDebugSnapshot(
+                    executionId = trace?.executionId ?: "—",
                     recognizedText = trimmed,
                     detectedLanguage = result.detectedLanguage.name,
                     detectedIntent = trace?.entities?.intentName ?: "Unknown",

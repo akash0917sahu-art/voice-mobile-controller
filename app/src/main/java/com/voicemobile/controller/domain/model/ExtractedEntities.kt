@@ -15,6 +15,7 @@ data class ExtractedEntities(
 )
 
 data class PipelineTrace(
+    val executionId: String = "",
     val rawTranscript: String,
     val normalizedTranscript: String,
     val detectedLanguage: LanguageStyle,

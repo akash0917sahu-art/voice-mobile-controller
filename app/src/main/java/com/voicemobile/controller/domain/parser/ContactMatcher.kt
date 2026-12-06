@@ -5,7 +5,8 @@ import kotlin.math.min
 
 data class ContactEntry(
     val displayName: String,
-    val phoneNumber: String
+    val phoneNumber: String,
+    val nickname: String? = null
 )
 
 /**
@@ -73,21 +74,30 @@ object ContactMatcher {
             if (score > prev) scored[entry] = score
         }
 
-        // 1. Exact display name match
+        // 1. Exact display name or nickname match
         for (q in candidates) {
-            contacts.filter { normalize(it.displayName) == q }.forEach { addMatch(it, 100) }
+            contacts.filter {
+                normalize(it.displayName) == q ||
+                    (!it.nickname.isNullOrBlank() && normalize(it.nickname) == q)
+            }.forEach { addMatch(it, 100) }
         }
 
-        // 2. Starts with match
+        // 2. Starts with match (name or nickname)
         for (q in candidates) {
-            contacts.filter { normalize(it.displayName).startsWith(q) }.forEach { addMatch(it, 85) }
+            contacts.filter {
+                normalize(it.displayName).startsWith(q) ||
+                    (!it.nickname.isNullOrBlank() && normalize(it.nickname).startsWith(q))
+            }.forEach { addMatch(it, 85) }
         }
 
-        // 3. Word-level or substring contains
+        // 3. Word-level or substring contains (name or nickname)
         for (q in candidates) {
             contacts.filter {
                 val nameNorm = normalize(it.displayName)
-                nameNorm.split(' ').any { token -> token == q } || nameNorm.contains(q)
+                val nickNorm = it.nickname?.let(::normalize).orEmpty()
+                nameNorm.split(' ').any { token -> token == q } ||
+                    nameNorm.contains(q) ||
+                    (nickNorm.isNotEmpty() && (nickNorm.split(' ').any { token -> token == q } || nickNorm.contains(q)))
             }.forEach { addMatch(it, 70) }
         }
 

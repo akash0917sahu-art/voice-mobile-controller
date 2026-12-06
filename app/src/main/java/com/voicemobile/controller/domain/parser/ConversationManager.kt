@@ -8,13 +8,17 @@ import com.voicemobile.controller.domain.model.ConversationState
 import com.voicemobile.controller.domain.model.ExtractedEntities
 import com.voicemobile.controller.domain.model.JarvisResponses
 import com.voicemobile.controller.domain.model.LanguageStyle
+import com.voicemobile.controller.domain.model.MediaAction
 import com.voicemobile.controller.domain.model.PendingActionKind
 import com.voicemobile.controller.domain.model.PipelineTrace
 import com.voicemobile.controller.domain.model.TaskCommandAction
 import com.voicemobile.controller.domain.model.VoiceCommand
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeout
 import java.util.Locale
 import java.util.UUID
 
@@ -31,7 +35,8 @@ class ConversationManager(
     private val contextTtlMillis: Long = 120_000L,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val taskStore: TaskMemoryStore? = null,
-    private val defaultCityProvider: () -> String? = { null }
+    private val defaultCityProvider: () -> String? = { null },
+    private val executionTimeoutMs: Long = 18_000L
 ) {
     private val _state = MutableStateFlow<ConversationState>(ConversationState.Idle)
     val state: StateFlow<ConversationState> = _state.asStateFlow()
@@ -84,6 +89,7 @@ class ConversationManager(
         onPermissionRequired: (String) -> Unit = {}
     ): ActionResult {
         val trimmed = rawTranscript.trim()
+        val executionId = "JAR-${UUID.randomUUID().toString().take(8).uppercase(Locale.ROOT)}"
         val stages = mutableListOf("Voice Input", "Speech Recognition")
 
         if (trimmed.isEmpty()) {
@@ -95,7 +101,7 @@ class ConversationManager(
                 detectedLanguage = lang,
                 verifiedCompletion = false
             )
-            recordTrace(trimmed, "", lang, ExtractedEntities("Empty", "none"), stages, emptyRes)
+            recordTrace(executionId, trimmed, "", lang, ExtractedEntities("Empty", "none"), stages, emptyRes)
             return emptyRes
         }
 
@@ -207,7 +213,7 @@ class ConversationManager(
             lastSpokenResponse = combinedSpoken
             val allOk = incompleteSummaries.isEmpty()
             val compoundResult = ActionResult(allOk, combinedMsg, combinedSpoken, detectedLang, allOk)
-            recordTrace(trimmed, normalized, detectedLang, compoundSteps.last().entities, stages, compoundResult)
+            recordTrace(executionId, trimmed, normalized, detectedLang, compoundSteps.last().entities, stages, compoundResult)
             return compoundResult
         }
 
@@ -233,18 +239,29 @@ class ConversationManager(
         stages.add("Action Planning")
 
         val result = try {
-            routeCommand(
-                rawTrimmed = TextNormalizer.stripWakeWord(trimmed),
-                command = command,
-                currentState = currentState,
-                lang = detectedLang,
-                privilegedMode = privilegedMode,
-                stages = stages,
-                onAnnounce = onAnnounce,
-                onPermissionRequired = onPermissionRequired
-            )
+            withTimeout(executionTimeoutMs) {
+                routeCommand(
+                    rawTrimmed = TextNormalizer.stripWakeWord(trimmed),
+                    command = command,
+                    currentState = currentState,
+                    lang = detectedLang,
+                    privilegedMode = privilegedMode,
+                    stages = stages,
+                    onAnnounce = onAnnounce,
+                    onPermissionRequired = onPermissionRequired
+                )
+            }
+        } catch (e: TimeoutCancellationException) {
+            val timeoutMsg = when (detectedLang) {
+                LanguageStyle.HINDI -> "कमांड पूरा होने में समय सीमा से अधिक देर लगी (Timeout)।"
+                LanguageStyle.HINGLISH -> "Command execute होने में timeout हो गया सर, कृपया दोबारा प्रयास करें।"
+                LanguageStyle.ENGLISH -> "Command execution timed out, sir. Please try again."
+            }
+            ActionResult(false, timeoutMsg, timeoutMsg, detectedLang, verifiedCompletion = false)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            // Section 7: Never crash; preserve previous conversation context on unexpected failure
+            // Preserve previous conversation context on unexpected failure without hiding reason
             val msg = when (detectedLang) {
                 LanguageStyle.HINDI -> "कार्य पूरा करने में तकनीकी त्रुटि आई: ${e.message ?: "अज्ञात त्रुटि"}।"
                 LanguageStyle.HINGLISH -> "Action complete करने में error आया सर: ${e.message ?: "error"}।"
@@ -262,7 +279,7 @@ class ConversationManager(
         ) {
             lastSpokenResponse = result.spokenFeedback
         }
-        recordTrace(trimmed, normalized, detectedLang, entities, stages, result)
+        recordTrace(executionId, trimmed, normalized, detectedLang, entities, stages, result)
         return result
     }
 
@@ -614,6 +631,25 @@ class ConversationManager(
                 )
             }
             else -> {
+                if (command is VoiceCommand.MediaControl &&
+                    command.action == MediaAction.PLAY &&
+                    !lastOpenedApp.isNullOrBlank()
+                ) {
+                    val lastLower = lastOpenedApp!!.lowercase(Locale.ROOT)
+                    val isSearchMediaApp = listOf("youtube", "chrome", "spotify", "music", "play")
+                        .any { lastLower.contains(it) }
+                    val followUpMatch = Regex(
+                        """^(?:ab|अब|phir|फिर)?\s*(?:is\s*par|ispe|यहाँ)?\s*(.+?)\s+(?:chalao|lagao|bajao|play(?:\s+karo)?|चलाओ|बजाओ)$""",
+                        RegexOption.IGNORE_CASE
+                    ).find(rawTrimmed.trim().trimEnd('.', '।'))
+                    val searchTopic = followUpMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                    if (isSearchMediaApp && searchTopic.isNotEmpty() &&
+                        searchTopic.lowercase(Locale.ROOT) !in setOf("playback", "resume", "pause")
+                    ) {
+                        stages.add("Execution")
+                        return gateway.searchInApp(lastOpenedApp, searchTopic, lang)
+                    }
+                }
                 if (command is VoiceCommand.StopListening) {
                     updateState(ConversationState.Idle)
                 }
@@ -1064,6 +1100,7 @@ class ConversationManager(
     }
 
     private fun recordTrace(
+        executionId: String,
         raw: String,
         normalized: String,
         lang: LanguageStyle,
@@ -1072,6 +1109,7 @@ class ConversationManager(
         result: ActionResult
     ) {
         _lastPipelineTrace.value = PipelineTrace(
+            executionId = executionId,
             rawTranscript = raw,
             normalizedTranscript = normalized,
             detectedLanguage = lang,

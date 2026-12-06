@@ -45,8 +45,10 @@ class ContactResolver(context: Context) {
     }
 
     private fun loadPhoneContacts(): List<ContactEntry> {
+        val nicknamesByContactId = loadContactNicknames()
         val list = mutableListOf<ContactEntry>()
         val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.NUMBER
         )
@@ -60,13 +62,16 @@ class ContactResolver(context: Context) {
                 null,
                 sortOrder
             )?.use { cursor ->
+                val idIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
                 val nameIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val numberIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
                 while (cursor.moveToNext()) {
+                    val contactId = if (idIndex >= 0) cursor.getLong(idIndex) else -1L
                     val name = if (nameIndex >= 0) cursor.getString(nameIndex)?.trim().orEmpty() else ""
                     val number = if (numberIndex >= 0) cursor.getString(numberIndex)?.trim().orEmpty() else ""
+                    val nick = nicknamesByContactId[contactId]
                     if (name.isNotEmpty() && number.isNotEmpty()) {
-                        list.add(ContactEntry(displayName = name, phoneNumber = number))
+                        list.add(ContactEntry(displayName = name, phoneNumber = number, nickname = nick))
                     }
                 }
             }
@@ -74,6 +79,37 @@ class ContactResolver(context: Context) {
             return emptyList()
         }
         return list.distinctBy { "${it.displayName.lowercase()}|${normalizeDigits(it.phoneNumber)}" }
+    }
+
+    private fun loadContactNicknames(): Map<Long, String> {
+        val map = mutableMapOf<Long, String>()
+        val projection = arrayOf(
+            ContactsContract.Data.CONTACT_ID,
+            ContactsContract.CommonDataKinds.Nickname.NAME
+        )
+        val selection = "${ContactsContract.Data.MIMETYPE} = ?"
+        val selectionArgs = arrayOf(ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE)
+        try {
+            appContext.contentResolver.query(
+                ContactsContract.Data.CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                null
+            )?.use { cursor ->
+                val idIndex = cursor.getColumnIndex(ContactsContract.Data.CONTACT_ID)
+                val nickIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Nickname.NAME)
+                while (cursor.moveToNext()) {
+                    val cid = if (idIndex >= 0) cursor.getLong(idIndex) else -1L
+                    val nick = if (nickIndex >= 0) cursor.getString(nickIndex)?.trim().orEmpty() else ""
+                    if (cid >= 0 && nick.isNotEmpty()) {
+                        map.putIfAbsent(cid, nick)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return map
     }
 
     companion object {
