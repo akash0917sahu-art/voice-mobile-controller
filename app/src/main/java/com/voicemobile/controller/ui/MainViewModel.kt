@@ -505,12 +505,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentSettings = settings.value
         val diag = aiDiagnostics.value
         return when {
-            currentSettings.aiApiKey.isBlank() || currentSettings.aiProvider == AiProvider.LOCAL_ONLY ->
+            !currentSettings.aiBrainEnabled || currentSettings.aiApiKey.isBlank() ->
                 "Offline Local NLU + Knowledge Ready"
             diag.lastErrorMessage != null ->
                 "Local Fallback (${diag.lastErrorMessage})"
             else ->
-                "${currentSettings.aiProvider.name} Ready (${currentSettings.aiModel})"
+                "${currentSettings.aiProvider.displayName} Ready (${currentSettings.aiModelName})"
         }
     }
 

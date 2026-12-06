@@ -672,7 +672,7 @@ class DeviceActionExecutor(
         if (match == null && fallbackPair == null) {
             // Special guaranteed system fallback for Settings
             if (cleanQuery in setOf("settings", "setting", "सेटिंग्स", "सेटिंग", "phone settings")) {
-                return runSettingsIntent(Settings.ACTION_SETTINGS, "Settings", lang)
+                return openSettings(SettingsSection.GENERAL, lang)
             }
             return ActionResult(
                 success = false,
