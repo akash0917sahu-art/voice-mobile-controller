@@ -92,6 +92,8 @@ object VoiceCommandParser {
 
     fun describe(command: VoiceCommand): String = when (command) {
         is VoiceCommand.OpenApp -> "Open app: ${command.appQuery}"
+        is VoiceCommand.CloseApp -> "Close app: ${command.appQuery ?: "current"}"
+        is VoiceCommand.SearchInApp -> "Search${command.appQuery?.let { " in $it" } ?: ""}: \"${command.query}\""
         is VoiceCommand.Navigate -> "Navigate: ${command.target.name.lowercase().replace('_', ' ')}"
         is VoiceCommand.Scroll -> "Scroll ${command.direction.name.lowercase()}"
         is VoiceCommand.TapTarget -> "Tap: \"${command.targetText}\""
@@ -109,12 +111,15 @@ object VoiceCommandParser {
         } else {
             "WhatsApp to ${command.contactQuery}: \"${command.messageText}\""
         }
+        VoiceCommand.OpenContacts -> "Open contacts"
+        VoiceCommand.GetBatteryStatus -> "Battery status"
         is VoiceCommand.GetWeather -> if (command.cityQuery.isNullOrBlank()) {
             "Weather check"
         } else {
             "Weather in ${command.cityQuery}"
         }
         VoiceCommand.GetTime -> "Current time"
+        is VoiceCommand.SelectOption -> "Select option #${command.index + 1}"
         VoiceCommand.ConfirmAction -> "Confirm"
         VoiceCommand.CancelAction -> "Cancel"
         VoiceCommand.StopListening -> "Stop listening"
