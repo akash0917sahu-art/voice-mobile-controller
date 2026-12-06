@@ -281,12 +281,23 @@ object VoiceCommandParser {
         }
 
         val englishPatterns = listOf(
-            Regex("""^(?:call|dial|phone|ring)\s+(?:to\s+)?(.+)$""")
+            Regex("""^(call|dial|phone|ring)\s+(?:to\s+)?(.+)$""")
         )
         for (pattern in englishPatterns) {
             pattern.find(text)?.let { m ->
-                val rawTarget = m.groupValues[1].trim()
+                val verb = m.groupValues[1].trim()
+                val rawTarget = m.groupValues[2].trim()
                 if (rawTarget.startsWith("karo ") || rawTarget.startsWith("karna ") || rawTarget.startsWith("lagao ")) {
+                    return null
+                }
+                if (verb == "phone" && (
+                        rawTarget.startsWith("me ") || rawTarget.startsWith("mein ") ||
+                            rawTarget.startsWith("ki ") || rawTarget.startsWith("ka ") ||
+                            rawTarget.startsWith("ke ") || rawTarget.startsWith("par ") ||
+                            rawTarget.startsWith("pe ") || rawTarget.contains("battery") ||
+                            rawTarget.contains("charge") || rawTarget.contains("setting")
+                        )
+                ) {
                     return null
                 }
                 val contact = cleanContactQuery(rawTarget)
