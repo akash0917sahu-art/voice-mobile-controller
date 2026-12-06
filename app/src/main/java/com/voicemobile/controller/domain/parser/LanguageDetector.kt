@@ -19,7 +19,7 @@ object LanguageDetector {
         "jalao", "bujhao", "mujhe", "mera", "meri", "mere", "tum", "aap", "main", "hum",
         "mein", "hun", "hoon", "hai", "hain", "ho", "haan", "ha", "ji", "nahi", "nahin",
         "mat", "kya", "kaise", "kab", "kahan", "abhi", "aaj", "kal", "ghar", "bhai",
-        "bhaiya", "papa", "mummy", "didi", "behen", "dost", "yaar", "sir",
+        "bhaiya", "papa", "mummy", "didi", "behen", "dost", "yaar",
         "ko", "ka", "ke", "ki", "se", "par", "pe", "tak", "aur", "ya",
         "samay", "waqt", "mausam", "kitne", "baje", "awaz", "aawaz", "awaaz",
         "dheemi", "dhimi", "tez", "jyada", "zyada", "wapas", "vapas", "piche", "peeche",
@@ -57,7 +57,7 @@ object LanguageDetector {
 
         val tokens = trimmed
             .lowercase(Locale.ROOT)
-            .replace(Regex("""[^\p{L}\p{N}\s']"""), " ")
+            .replace(Regex("""[^\p{L}\p{M}\p{N}\s']"""), " ")
             .split(Regex("""\s+"""))
             .filter { it.isNotEmpty() }
 

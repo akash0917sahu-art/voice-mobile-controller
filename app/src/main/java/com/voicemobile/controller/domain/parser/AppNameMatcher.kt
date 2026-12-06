@@ -114,6 +114,10 @@ object AppNameMatcher {
         hindiToLatinAliases[rawQuery.trim().lowercase(Locale.ROOT)]?.let { result.addAll(it) }
         hindiToLatinAliases[norm]?.let { result.addAll(it) }
         commonSynonyms[norm]?.let { result.addAll(it) }
+        if (DevanagariTransliterator.containsDevanagari(norm)) {
+            val translit = normalize(DevanagariTransliterator.transliterate(norm))
+            if (translit.isNotEmpty()) result.add(translit)
+        }
         return result.toList()
     }
 

@@ -12,13 +12,22 @@ class ContactMatcherTest {
         ContactEntry("Suraj Kumar", "+919876543210"),
         ContactEntry("Papa", "+919811112222"),
         ContactEntry("Brother Rahul", "+919833334444"),
-        ContactEntry("Mummy", "+919855556666")
+        ContactEntry("Mummy", "+919855556666"),
+        ContactEntry("Ramesh Sharma", "+919877778888"),
+        ContactEntry("Priya Singh", "+919899990000")
     )
 
     @Test
-    fun `matches contact stripping honorifics like bhai`() {
+    fun `matches contact stripping honorifics and descriptors like bhai and dost`() {
         assertEquals("Suraj Kumar", ContactMatcher.findBestMatch("Suraj bhai", contacts)?.displayName)
         assertEquals("Suraj Kumar", ContactMatcher.findBestMatch("सूरज भाई", contacts)?.displayName)
+        assertEquals("Suraj Kumar", ContactMatcher.findBestMatch("dost Suraj", contacts)?.displayName)
+    }
+
+    @Test
+    fun `transliterates arbitrary Hindi Devanagari names to Latin contacts`() {
+        assertEquals("Ramesh Sharma", ContactMatcher.findBestMatch("रमेश", contacts)?.displayName)
+        assertEquals("Priya Singh", ContactMatcher.findBestMatch("प्रिया", contacts)?.displayName)
     }
 
     @Test

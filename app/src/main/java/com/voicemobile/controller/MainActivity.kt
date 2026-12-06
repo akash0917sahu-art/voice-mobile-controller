@@ -87,6 +87,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
     val callState by viewModel.callState.collectAsState()
     val logs by viewModel.logs.collectAsState()
     val lastParsedSummary by viewModel.lastParsedSummary.collectAsState()
+    val aiTestStatus by viewModel.aiTestStatus.collectAsState()
     val bridgeStatusMessage by viewModel.bridgeStatusMessage.collectAsState()
     val navigateToCommandsTab by viewModel.navigateToCommandsTab.collectAsState()
     val permissionRequestNeeded by viewModel.permissionRequestNeeded.collectAsState()
@@ -286,6 +287,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
             else -> SettingsScreen(
                 settings = settings,
                 aliases = aliases,
+                aiTestStatus = aiTestStatus,
                 bridgeStatusMessage = bridgeStatusMessage,
                 isRootBinaryPresent = viewModel.isBridgeBinaryDetected(PrivilegedBridgeMode.ROOT_SU),
                 isRishBinaryPresent = viewModel.isBridgeBinaryDetected(PrivilegedBridgeMode.SHIZUKU_RISH),
@@ -295,6 +297,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                 onTtsVolumeChange = viewModel::setTtsVolume,
                 onContinuousToggle = handleContinuousToggle,
                 onSaveAiBrain = viewModel::setAiBrainConfig,
+                onTestAiBrain = viewModel::testAiBrainConnection,
                 onAddAlias = viewModel::addAlias,
                 onRemoveAlias = viewModel::removeAlias,
                 onBridgeModeSelected = viewModel::setPrivilegedBridgeMode,

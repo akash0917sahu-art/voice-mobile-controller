@@ -1,5 +1,6 @@
 package com.voicemobile.controller.executor
 
+import com.voicemobile.controller.data.AiProvider
 import com.voicemobile.controller.domain.model.ConversationState
 import com.voicemobile.controller.domain.model.ExtractedEntities
 import com.voicemobile.controller.domain.model.NavigationTarget
@@ -18,13 +19,15 @@ import java.net.URL
 import java.util.Locale
 
 /**
- * Optional Gemini LLM intent classifier used when the user enables AI Brain
- * and supplies an API key in Settings. Gracefully returns null on offline/errors
- * so the local Semantic NLU engine handles everything reliably.
+ * Optional multi-provider LLM intent classifier (Gemini or OpenAI-compatible)
+ * used when enabled by the user. Gracefully returns null on offline/errors so
+ * Local Semantic NLU handles execution reliably.
  */
 class HttpLlmIntentClassifier(
+    private val providerSelector: () -> AiProvider,
     private val apiKeyProvider: () -> String,
     private val modelProvider: () -> String,
+    private val baseUrlProvider: () -> String,
     private val enabledProvider: () -> Boolean,
     private val networkChecker: () -> Boolean
 ) : IntentLlmClient {
@@ -33,59 +36,151 @@ class HttpLlmIntentClassifier(
         return enabledProvider() && apiKeyProvider().trim().isNotEmpty()
     }
 
+    suspend fun testConnection(): Pair<Boolean, String> {
+        if (apiKeyProvider().trim().isEmpty()) {
+            return false to "Enter an API key first."
+        }
+        if (!networkChecker()) {
+            return false to "No internet connection available."
+        }
+        val res = classifyInternal(
+            transcript = "What is the battery percentage?",
+            conversationState = ConversationState.Idle,
+            lastContactName = null,
+            bypassEnabledFlag = true
+        )
+        return if (res != null) {
+            true to "Connected: ${res.entities.source} classified test query as ${res.entities.intentName}."
+        } else {
+            false to "Connection failed or invalid API key/model/endpoint."
+        }
+    }
+
     override suspend fun classify(
         transcript: String,
         conversationState: ConversationState,
         lastContactName: String?
     ): SemanticParseResult? {
-        if (!isConfigured() || !networkChecker()) return null
+        return classifyInternal(transcript, conversationState, lastContactName, bypassEnabledFlag = false)
+    }
 
+    private suspend fun classifyInternal(
+        transcript: String,
+        conversationState: ConversationState,
+        lastContactName: String?,
+        bypassEnabledFlag: Boolean
+    ): SemanticParseResult? {
+        if (!bypassEnabledFlag && !isConfigured()) return null
+        if (apiKeyProvider().trim().isEmpty() || !networkChecker()) return null
+
+        val provider = providerSelector()
         val apiKey = apiKeyProvider().trim()
-        val model = modelProvider().trim().ifEmpty { "gemini-2.0-flash" }
+        val model = modelProvider().trim().ifEmpty { provider.defaultModel }
+        val baseUrl = baseUrlProvider().trim().ifEmpty { "https://api.openai.com/v1/chat/completions" }
 
         return withContext(Dispatchers.IO) {
             try {
                 val prompt = buildPrompt(transcript, conversationState, lastContactName)
-                val endpoint =
-                    "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-                val requestBody = JSONObject().apply {
-                    put(
-                        "contents",
-                        JSONArray().put(
-                            JSONObject().put(
-                                "parts",
-                                JSONArray().put(JSONObject().put("text", prompt))
-                            )
-                        )
-                    )
-                    put(
-                        "generationConfig",
-                        JSONObject().apply {
-                            put("temperature", 0.1)
-                            put("responseMimeType", "application/json")
-                        }
-                    )
-                }.toString()
+                val rawJsonText = when (provider) {
+                    AiProvider.GEMINI -> callGemini(apiKey, model, prompt)
+                    AiProvider.OPENAI_COMPATIBLE -> callOpenAiCompatible(baseUrl, apiKey, model, prompt)
+                } ?: return@withContext null
 
-                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 3500
-                    readTimeout = 4000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
-                }
-
-                try {
-                    conn.outputStream.bufferedWriter().use { it.write(requestBody) }
-                    if (conn.responseCode !in 200..299) return@withContext null
-                    val responseText = conn.inputStream.bufferedReader().use { it.readText() }
-                    parseGeminiResponse(responseText, conversationState, model)
-                } finally {
-                    conn.disconnect()
-                }
+                parseJsonCommand(rawJsonText, conversationState, "${provider.displayName} ($model)")
             } catch (_: Exception) {
                 null
             }
+        }
+    }
+
+    private fun callGemini(apiKey: String, model: String, prompt: String): String? {
+        val endpoint =
+            "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+        val requestBody = JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", prompt))
+                    )
+                )
+            )
+            put(
+                "generationConfig",
+                JSONObject().apply {
+                    put("temperature", 0.1)
+                    put("responseMimeType", "application/json")
+                }
+            )
+        }.toString()
+
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 3500
+            readTimeout = 4500
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+        }
+
+        try {
+            conn.outputStream.bufferedWriter().use { it.write(requestBody) }
+            if (conn.responseCode !in 200..299) return null
+            val responseText = conn.inputStream.bufferedReader().use { it.readText() }
+            val root = JSONObject(responseText)
+            val candidates = root.optJSONArray("candidates") ?: return null
+            if (candidates.length() == 0) return null
+            return candidates.getJSONObject(0)
+                .getJSONObject("content")
+                .getJSONArray("parts")
+                .getJSONObject(0)
+                .getString("text")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun callOpenAiCompatible(
+        endpoint: String,
+        apiKey: String,
+        model: String,
+        prompt: String
+    ): String? {
+        val requestBody = JSONObject().apply {
+            put("model", model)
+            put("temperature", 0.1)
+            put(
+                "messages",
+                JSONArray().put(
+                    JSONObject().apply {
+                        put("role", "user")
+                        put("content", prompt)
+                    }
+                )
+            )
+        }.toString()
+
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 3500
+            readTimeout = 4500
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Authorization", "Bearer $apiKey")
+        }
+
+        try {
+            conn.outputStream.bufferedWriter().use { it.write(requestBody) }
+            if (conn.responseCode !in 200..299) return null
+            val responseText = conn.inputStream.bufferedReader().use { it.readText() }
+            val root = JSONObject(responseText)
+            val choices = root.optJSONArray("choices") ?: return null
+            if (choices.length() == 0) return null
+            return choices.getJSONObject(0)
+                .getJSONObject("message")
+                .getString("content")
+        } finally {
+            conn.disconnect()
         }
     }
 
@@ -109,26 +204,19 @@ class HttpLlmIntentClassifier(
         """.trimIndent()
     }
 
-    private fun parseGeminiResponse(
-        rawResponse: String,
+    private fun parseJsonCommand(
+        rawContent: String,
         state: ConversationState,
-        model: String
+        sourceLabel: String
     ): SemanticParseResult? {
-        val root = JSONObject(rawResponse)
-        val candidates = root.optJSONArray("candidates") ?: return null
-        if (candidates.length() == 0) return null
-        val text = candidates.getJSONObject(0)
-            .getJSONObject("content")
-            .getJSONArray("parts")
-            .getJSONObject(0)
-            .getString("text")
+        val cleaned = rawContent
             .trim()
             .removePrefix("```json")
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
 
-        val obj = JSONObject(text)
+        val obj = JSONObject(cleaned)
         val intent = obj.optString("intent", "UNKNOWN").uppercase(Locale.ROOT)
         val app = obj.optString("app").takeIf { it.isNotBlank() && it != "null" }
         val contact = obj.optString("contact").takeIf { it.isNotBlank() && it != "null" }
@@ -139,7 +227,7 @@ class HttpLlmIntentClassifier(
         val city = obj.optString("city").takeIf { it.isNotBlank() && it != "null" }
 
         val command: VoiceCommand = when (intent) {
-            "OPEN_APP" -> app?.let { VoiceCommand.OpenApp(it) } ?: VoiceCommand.Unknown(text)
+            "OPEN_APP" -> app?.let { VoiceCommand.OpenApp(it) } ?: VoiceCommand.Unknown(cleaned)
             "CLOSE_APP" -> VoiceCommand.CloseApp(app)
             "SEARCH_IN_APP" -> VoiceCommand.SearchInApp(app, query.orEmpty())
             "SEND_WHATSAPP" -> VoiceCommand.SendWhatsAppMessage(contact.orEmpty(), message)
@@ -164,8 +252,8 @@ class HttpLlmIntentClassifier(
                 }
                 VoiceCommand.Scroll(dir)
             }
-            "TAP" -> query?.let { VoiceCommand.TapTarget(it) } ?: VoiceCommand.Unknown(text)
-            "TYPE_TEXT" -> message?.let { VoiceCommand.TypeText(it) } ?: VoiceCommand.Unknown(text)
+            "TAP" -> query?.let { VoiceCommand.TapTarget(it) } ?: VoiceCommand.Unknown(cleaned)
+            "TYPE_TEXT" -> message?.let { VoiceCommand.TypeText(it) } ?: VoiceCommand.Unknown(cleaned)
             "VOLUME_UP" -> VoiceCommand.Volume(VolumeAction.UP)
             "VOLUME_DOWN" -> VoiceCommand.Volume(VolumeAction.DOWN)
             "VOLUME_MUTE" -> VoiceCommand.Volume(VolumeAction.MUTE)
@@ -194,7 +282,7 @@ class HttpLlmIntentClassifier(
             messageContent = message,
             searchQuery = query,
             previousContext = state::class.simpleName ?: "Idle",
-            source = "AI Model ($model)"
+            source = sourceLabel
         )
         return SemanticParseResult(command, entities)
     }

@@ -49,6 +49,12 @@ sealed interface VoiceCommand {
 
     data object Help : VoiceCommand
 
+    data class LearnAlias(
+        val phrase: String,
+        val target: SafeAliasTarget,
+        val argument: String? = null
+    ) : VoiceCommand
+
     data class Unknown(val rawText: String) : VoiceCommand
 }
 

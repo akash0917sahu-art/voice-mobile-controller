@@ -124,6 +124,7 @@ object VoiceCommandParser {
         VoiceCommand.CancelAction -> "Cancel"
         VoiceCommand.StopListening -> "Stop listening"
         VoiceCommand.Help -> "Show help"
+        is VoiceCommand.LearnAlias -> "Learn alias: \"${command.phrase}\" -> ${command.target.displayLabel}"
         is VoiceCommand.Unknown -> "Conversational / Unrecognized"
     }
 
@@ -239,13 +240,25 @@ object VoiceCommandParser {
         }
 
         // English without body: "Send a WhatsApp message to Suraj" / "Message Suraj"
+        val nonRecipientTokens = setOf(
+            "bhejo", "bhej", "bhej do", "bhejna", "bhejna hai", "karo", "kar do",
+            "karna", "karna hai", "send", "send karo", "likho", "please", "pls"
+        )
         val englishNoBody = listOf(
             Regex("""^(?:send\s+(?:a\s+)?(?:whatsapp\s+)?message\s+to|whatsapp\s+(?:message\s+)?to|text|message)\s+(.+)$""")
         )
         for (pattern in englishNoBody) {
             pattern.find(normalized)?.let { m ->
-                val contact = cleanContactQuery(m.groupValues[1])
-                if (contact.isNotEmpty()) {
+                val rawGroup = m.groupValues[1].trim()
+                if (rawGroup in nonRecipientTokens ||
+                    rawGroup.endsWith(" ko") || rawGroup.endsWith(" को") ||
+                    rawGroup.startsWith("bhejo ") || rawGroup.startsWith("karo ") ||
+                    rawGroup.startsWith("karna ")
+                ) {
+                    return null
+                }
+                val contact = cleanContactQuery(rawGroup)
+                if (contact.isNotEmpty() && contact !in nonRecipientTokens) {
                     return VoiceCommand.SendWhatsAppMessage(contact, null)
                 }
             }
@@ -280,6 +293,10 @@ object VoiceCommandParser {
             }
         }
 
+        val nonCallTargets = setOf(
+            "karo", "karna", "karna hai", "lagao", "lagana", "lagana hai", "laga do",
+            "silent", "mute", "unmute", "lock", "unlock", "restart", "reboot", "band"
+        )
         val englishPatterns = listOf(
             Regex("""^(call|dial|phone|ring)\s+(?:to\s+)?(.+)$""")
         )
@@ -287,21 +304,29 @@ object VoiceCommandParser {
             pattern.find(text)?.let { m ->
                 val verb = m.groupValues[1].trim()
                 val rawTarget = m.groupValues[2].trim()
-                if (rawTarget.startsWith("karo ") || rawTarget.startsWith("karna ") || rawTarget.startsWith("lagao ")) {
+                if (rawTarget in nonCallTargets ||
+                    rawTarget.startsWith("karo ") || rawTarget.startsWith("karna ") ||
+                    rawTarget.startsWith("lagao ") || rawTarget.startsWith("lagana ") ||
+                    rawTarget.endsWith(" ko") || rawTarget.endsWith(" को")
+                ) {
                     return null
                 }
                 if (verb == "phone" && (
                         rawTarget.startsWith("me ") || rawTarget.startsWith("mein ") ||
                             rawTarget.startsWith("ki ") || rawTarget.startsWith("ka ") ||
                             rawTarget.startsWith("ke ") || rawTarget.startsWith("par ") ||
-                            rawTarget.startsWith("pe ") || rawTarget.contains("battery") ||
+                            rawTarget.startsWith("pe ") || rawTarget.startsWith("silent") ||
+                            rawTarget.startsWith("mute") || rawTarget.startsWith("band") ||
+                            rawTarget.startsWith("restart") || rawTarget.contains("battery") ||
                             rawTarget.contains("charge") || rawTarget.contains("setting")
                         )
                 ) {
                     return null
                 }
                 val contact = cleanContactQuery(rawTarget)
-                if (contact.isNotEmpty()) return VoiceCommand.CallContact(contact)
+                if (contact.isNotEmpty() && contact !in nonCallTargets) {
+                    return VoiceCommand.CallContact(contact)
+                }
             }
         }
         return null
@@ -352,7 +377,8 @@ object VoiceCommandParser {
     private fun cleanContactQuery(raw: String): String {
         return raw
             .replace(Regex("""^(?:whatsapp\s+(?:par|pe|mein|me)\s+|on\s+whatsapp\s+)""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""^(?:my|the|mere|meri)\s+""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^(?:my|the|mere|meri|mera)\s+""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^(?:dost|friend|mitr|yaar)\s+""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""[\p{Punct}।]+$"""), "")
             .trim()
     }

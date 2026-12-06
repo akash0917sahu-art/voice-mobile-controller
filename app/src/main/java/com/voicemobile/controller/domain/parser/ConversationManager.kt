@@ -3,6 +3,7 @@ package com.voicemobile.controller.domain.parser
 import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.domain.model.ActionResult
 import com.voicemobile.controller.domain.model.AssistantGateway
+import com.voicemobile.controller.domain.model.CommandAlias
 import com.voicemobile.controller.domain.model.ConversationState
 import com.voicemobile.controller.domain.model.ExtractedEntities
 import com.voicemobile.controller.domain.model.JarvisResponses
@@ -13,6 +14,7 @@ import com.voicemobile.controller.domain.model.VoiceCommand
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.UUID
 
 /**
  * JARVIS AI Brain & Conversational Engine implementing the 12-stage pipeline:
@@ -23,7 +25,9 @@ import kotlinx.coroutines.flow.asStateFlow
 class ConversationManager(
     private val gateway: AssistantGateway,
     private val aliasStore: CommandAliasStore? = null,
-    private val llmClient: IntentLlmClient? = null
+    private val llmClient: IntentLlmClient? = null,
+    private val contextTtlMillis: Long = 120_000L,
+    private val clock: () -> Long = { System.currentTimeMillis() }
 ) {
     private val _state = MutableStateFlow<ConversationState>(ConversationState.Idle)
     val state: StateFlow<ConversationState> = _state.asStateFlow()
@@ -36,10 +40,17 @@ class ConversationManager(
 
     private var lastContactName: String? = null
     private var lastOpenedApp: String? = null
+    private var stateUpdatedAtMillis: Long = 0L
     private var unknownCounter = 0
 
     fun resetConversation() {
         _state.value = ConversationState.Idle
+        stateUpdatedAtMillis = clock()
+    }
+
+    private fun updateState(newState: ConversationState) {
+        _state.value = newState
+        stateUpdatedAtMillis = clock()
     }
 
     suspend fun handleUtterance(
@@ -71,7 +82,12 @@ class ConversationManager(
         _lastDetectedLanguage.value = detectedLang
         stages.add("Language Detection")
 
-        // Stage 4: Context Analysis
+        // Stage 4: Context Analysis (expire stale pending dialogs after TTL)
+        if (_state.value !is ConversationState.Idle &&
+            (clock() - stateUpdatedAtMillis) > contextTtlMillis
+        ) {
+            updateState(ConversationState.Idle)
+        }
         val currentState = _state.value
         val normalized = TextNormalizer.normalizeForNlu(trimmed)
         stages.add("Context Analysis")
@@ -144,7 +160,7 @@ class ConversationManager(
     ): ActionResult {
         // Explicit Cancel resets pending context cleanly
         if (command is VoiceCommand.CancelAction) {
-            _state.value = ConversationState.Idle
+            updateState(ConversationState.Idle)
             val msg = JarvisResponses.cancelledAction(lang)
             return ActionResult(true, msg, msg, lang, verifiedCompletion = true)
         }
@@ -152,7 +168,7 @@ class ConversationManager(
         // Context 1: Waiting for recipient name
         if (currentState is ConversationState.AwaitingRecipient) {
             if (command is VoiceCommand.StopListening) {
-                _state.value = ConversationState.Idle
+                updateState(ConversationState.Idle)
                 return gateway.executeDeviceCommand(command, lang, privilegedMode)
             }
             val candidateQuery = when (command) {
@@ -211,7 +227,7 @@ class ConversationManager(
         // Context 3: Waiting for WhatsApp message body
         if (currentState is ConversationState.AwaitingMessageBody) {
             if (command is VoiceCommand.StopListening) {
-                _state.value = ConversationState.Idle
+                updateState(ConversationState.Idle)
                 return gateway.executeDeviceCommand(command, lang, privilegedMode)
             }
             val treatAsBody = command is VoiceCommand.TypeText || command is VoiceCommand.Unknown
@@ -222,12 +238,14 @@ class ConversationManager(
                 }.trim().trimEnd('.', '।').trim()
 
                 if (bodyText.isNotEmpty()) {
-                    _state.value = ConversationState.AwaitingSendConfirmation(
-                        contactName = currentState.contactName,
-                        phoneNumber = currentState.phoneNumber,
-                        messageText = bodyText,
-                        chatOpened = currentState.chatOpened,
-                        language = lang
+                    updateState(
+                        ConversationState.AwaitingSendConfirmation(
+                            contactName = currentState.contactName,
+                            phoneNumber = currentState.phoneNumber,
+                            messageText = bodyText,
+                            chatOpened = currentState.chatOpened,
+                            language = lang
+                        )
                     )
                     val confirmPrompt = JarvisResponses.messageReadyConfirm(
                         currentState.contactName,
@@ -249,7 +267,7 @@ class ConversationManager(
         if (currentState is ConversationState.AwaitingSendConfirmation) {
             if (command is VoiceCommand.TypeText && command.text.isNotBlank()) {
                 val revised = command.text.trim()
-                _state.value = currentState.copy(messageText = revised, language = lang)
+                updateState(currentState.copy(messageText = revised, language = lang))
                 val prompt = JarvisResponses.messageReadyConfirm(currentState.contactName, revised, lang)
                 return ActionResult(
                     success = true,
@@ -260,7 +278,7 @@ class ConversationManager(
                 )
             }
             if (command is VoiceCommand.ConfirmAction) {
-                _state.value = ConversationState.Idle
+                updateState(ConversationState.Idle)
                 return executeConfirmedWhatsAppSend(currentState, lang, stages, onAnnounce)
             }
             if (command is VoiceCommand.Unknown) {
@@ -273,7 +291,7 @@ class ConversationManager(
         // Context 5: Confirming Phone Call
         if (currentState is ConversationState.AwaitingCallConfirmation) {
             if (command is VoiceCommand.ConfirmAction) {
-                _state.value = ConversationState.Idle
+                updateState(ConversationState.Idle)
                 stages.add("Permission Check")
                 stages.add("Execution")
                 onAnnounce(JarvisResponses.initiatingCall(currentState.contactName, lang), lang)
@@ -287,9 +305,14 @@ class ConversationManager(
 
         // Context 6: Waiting for search query
         if (currentState is ConversationState.AwaitingSearchQuery && command is VoiceCommand.Unknown) {
-            _state.value = ConversationState.Idle
+            updateState(ConversationState.Idle)
             stages.add("Execution")
             return gateway.searchInApp(currentState.appQuery, rawTrimmed, lang)
+        }
+
+        // Prevent stale pending context leaks when switching to a major new task
+        if (currentState !is ConversationState.Idle && isTaskSwitchingCommand(command)) {
+            updateState(ConversationState.Idle)
         }
 
         // Fresh intent routing
@@ -300,12 +323,33 @@ class ConversationManager(
                 handleCallContact(command, lang, stages, onPermissionRequired)
             is VoiceCommand.SearchInApp -> {
                 if (command.query.isBlank()) {
-                    _state.value = ConversationState.AwaitingSearchQuery(command.appQuery, lang)
+                    updateState(ConversationState.AwaitingSearchQuery(command.appQuery, lang))
                     val ask = JarvisResponses.askSearchQuery(command.appQuery, lang)
                     ActionResult(true, ask, ask, lang, verifiedCompletion = true)
                 } else {
                     stages.add("Execution")
                     gateway.searchInApp(command.appQuery, command.query, lang)
+                }
+            }
+            is VoiceCommand.LearnAlias -> {
+                if (aliasStore == null) {
+                    val err = "Alias storage is unavailable."
+                    ActionResult(false, err, err, lang, verifiedCompletion = false)
+                } else {
+                    aliasStore.addAlias(
+                        CommandAlias(
+                            id = UUID.randomUUID().toString(),
+                            phrase = command.phrase,
+                            target = command.target,
+                            argument = command.argument
+                        )
+                    )
+                    val okMsg = when (lang) {
+                        LanguageStyle.HINDI -> "ठीक है सर, मैंने याद कर लिया: \"${command.phrase}\" मतलब ${command.target.displayLabel}।"
+                        LanguageStyle.HINGLISH -> "जी सर, याद रख लिया: \"${command.phrase}\" पर ${command.target.displayLabel} चलेगा।"
+                        LanguageStyle.ENGLISH -> "Got it, sir. I learned \"${command.phrase}\" for ${command.target.displayLabel}."
+                    }
+                    ActionResult(true, okMsg, okMsg, lang, verifiedCompletion = true)
                 }
             }
             is VoiceCommand.OpenApp -> {
@@ -365,7 +409,7 @@ class ConversationManager(
             }
             else -> {
                 if (command is VoiceCommand.StopListening) {
-                    _state.value = ConversationState.Idle
+                    updateState(ConversationState.Idle)
                 }
                 stages.add("Permission Check")
                 stages.add("Execution")
@@ -374,17 +418,32 @@ class ConversationManager(
         }
     }
 
-    private fun handleSendWhatsApp(
+    private fun isTaskSwitchingCommand(command: VoiceCommand): Boolean = when (command) {
+        is VoiceCommand.OpenApp,
+        is VoiceCommand.CloseApp,
+        is VoiceCommand.Navigate,
+        is VoiceCommand.SearchInApp,
+        is VoiceCommand.CallContact,
+        is VoiceCommand.SendWhatsAppMessage,
+        VoiceCommand.OpenContacts,
+        is VoiceCommand.OpenSettings,
+        VoiceCommand.StopListening -> true
+        else -> false
+    }
+
+    private suspend fun handleSendWhatsApp(
         command: VoiceCommand.SendWhatsAppMessage,
         lang: LanguageStyle,
         stages: MutableList<String>,
         onPermissionRequired: (String) -> Unit
     ): ActionResult {
         if (command.contactQuery.isBlank()) {
-            _state.value = ConversationState.AwaitingRecipient(
-                actionKind = PendingActionKind.WHATSAPP_MESSAGE,
-                pendingMessage = command.messageText,
-                language = lang
+            updateState(
+                ConversationState.AwaitingRecipient(
+                    actionKind = PendingActionKind.WHATSAPP_MESSAGE,
+                    pendingMessage = command.messageText,
+                    language = lang
+                )
             )
             val ask = JarvisResponses.askRecipient(PendingActionKind.WHATSAPP_MESSAGE, lang)
             return ActionResult(true, ask, ask, lang, verifiedCompletion = true)
@@ -413,11 +472,13 @@ class ConversationManager(
         }
 
         if (matches.size > 1) {
-            _state.value = ConversationState.AwaitingContactChoice(
-                actionKind = PendingActionKind.WHATSAPP_MESSAGE,
-                options = matches.take(4),
-                pendingMessage = command.messageText,
-                language = lang
+            updateState(
+                ConversationState.AwaitingContactChoice(
+                    actionKind = PendingActionKind.WHATSAPP_MESSAGE,
+                    options = matches.take(4),
+                    pendingMessage = command.messageText,
+                    language = lang
+                )
             )
             val prompt = JarvisResponses.duplicateContactsFound(command.contactQuery, matches, lang)
             return ActionResult(
@@ -441,11 +502,13 @@ class ConversationManager(
     ): ActionResult {
         val body = messageText?.trim().orEmpty()
         return if (body.isEmpty()) {
-            _state.value = ConversationState.AwaitingMessageBody(
-                contactName = contact.displayName,
-                phoneNumber = contact.phoneNumber,
-                chatOpened = false,
-                language = lang
+            updateState(
+                ConversationState.AwaitingMessageBody(
+                    contactName = contact.displayName,
+                    phoneNumber = contact.phoneNumber,
+                    chatOpened = false,
+                    language = lang
+                )
             )
             val askBody = JarvisResponses.askMessageBody(contact.displayName, lang)
             ActionResult(
@@ -456,12 +519,14 @@ class ConversationManager(
                 verifiedCompletion = true
             )
         } else {
-            _state.value = ConversationState.AwaitingSendConfirmation(
-                contactName = contact.displayName,
-                phoneNumber = contact.phoneNumber,
-                messageText = body,
-                chatOpened = false,
-                language = lang
+            updateState(
+                ConversationState.AwaitingSendConfirmation(
+                    contactName = contact.displayName,
+                    phoneNumber = contact.phoneNumber,
+                    messageText = body,
+                    chatOpened = false,
+                    language = lang
+                )
             )
             val askConfirm = JarvisResponses.messageReadyConfirm(contact.displayName, body, lang)
             ActionResult(
@@ -518,20 +583,29 @@ class ConversationManager(
         }
     }
 
-    private fun handleCallContact(
+    private suspend fun handleCallContact(
         command: VoiceCommand.CallContact,
         lang: LanguageStyle,
         stages: MutableList<String>,
         onPermissionRequired: (String) -> Unit
     ): ActionResult {
         if (command.contactQuery.isBlank()) {
-            _state.value = ConversationState.AwaitingRecipient(
-                actionKind = PendingActionKind.PHONE_CALL,
-                pendingMessage = null,
-                language = lang
+            updateState(
+                ConversationState.AwaitingRecipient(
+                    actionKind = PendingActionKind.PHONE_CALL,
+                    pendingMessage = null,
+                    language = lang
+                )
             )
             val ask = JarvisResponses.askRecipient(PendingActionKind.PHONE_CALL, lang)
             return ActionResult(true, ask, ask, lang, verifiedCompletion = true)
+        }
+
+        // Allow direct calling of spoken phone numbers without requiring Contacts lookup
+        val rawDigits = command.contactQuery.replace(Regex("""[^\d+]"""), "")
+        if (rawDigits.count(Char::isDigit) >= 6 && command.contactQuery.none(Char::isLetter)) {
+            val directContact = ContactEntry(displayName = rawDigits, phoneNumber = rawDigits)
+            return proceedWithResolvedCallContact(directContact, lang)
         }
 
         stages.add("Permission Check")
@@ -548,11 +622,13 @@ class ConversationManager(
         }
 
         if (matches.size > 1) {
-            _state.value = ConversationState.AwaitingContactChoice(
-                actionKind = PendingActionKind.PHONE_CALL,
-                options = matches.take(4),
-                pendingMessage = null,
-                language = lang
+            updateState(
+                ConversationState.AwaitingContactChoice(
+                    actionKind = PendingActionKind.PHONE_CALL,
+                    options = matches.take(4),
+                    pendingMessage = null,
+                    language = lang
+                )
             )
             val prompt = JarvisResponses.duplicateContactsFound(command.contactQuery, matches, lang)
             return ActionResult(
@@ -573,10 +649,12 @@ class ConversationManager(
         contact: ContactEntry,
         lang: LanguageStyle
     ): ActionResult {
-        _state.value = ConversationState.AwaitingCallConfirmation(
-            contactName = contact.displayName,
-            phoneNumber = contact.phoneNumber,
-            language = lang
+        updateState(
+            ConversationState.AwaitingCallConfirmation(
+                contactName = contact.displayName,
+                phoneNumber = contact.phoneNumber,
+                language = lang
+            )
         )
         val prompt = JarvisResponses.contactFoundConfirmCall(contact, lang)
         return ActionResult(

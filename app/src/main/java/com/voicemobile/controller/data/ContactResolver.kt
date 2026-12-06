@@ -4,9 +4,13 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.ContactsContract
+import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import com.voicemobile.controller.domain.parser.ContactEntry
 import com.voicemobile.controller.domain.parser.ContactMatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
 class ContactResolver(context: Context) {
 
@@ -19,16 +23,25 @@ class ContactResolver(context: Context) {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun findContact(query: String): ContactEntry? {
-        if (!hasContactsPermission()) return null
+    suspend fun findContact(query: String): ContactEntry? = withContext(Dispatchers.IO) {
+        if (!hasContactsPermission()) return@withContext null
         val contacts = loadPhoneContacts()
-        return ContactMatcher.findBestMatch(query, contacts)
+        ContactMatcher.findBestMatch(query, contacts)
     }
 
-    fun findContacts(query: String): List<ContactEntry> {
-        if (!hasContactsPermission()) return emptyList()
+    suspend fun findContacts(query: String): List<ContactEntry> = withContext(Dispatchers.IO) {
+        if (!hasContactsPermission()) return@withContext emptyList()
         val contacts = loadPhoneContacts()
-        return ContactMatcher.findAllMatches(query, contacts)
+        ContactMatcher.findAllMatches(query, contacts)
+    }
+
+    fun detectDefaultCountryDialCode(): String {
+        val tm = appContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        val iso = (tm?.networkCountryIso?.takeIf { it.isNotBlank() }
+            ?: tm?.simCountryIso?.takeIf { it.isNotBlank() }
+            ?: Locale.getDefault().country)
+            .lowercase(Locale.ROOT)
+        return COUNTRY_ISO_TO_DIAL[iso] ?: "91"
     }
 
     private fun loadPhoneContacts(): List<ContactEntry> {
@@ -64,19 +77,33 @@ class ContactResolver(context: Context) {
     }
 
     companion object {
+        private val COUNTRY_ISO_TO_DIAL = mapOf(
+            "in" to "91",
+            "us" to "1",
+            "ca" to "1",
+            "gb" to "44",
+            "uk" to "44",
+            "au" to "61",
+            "ae" to "971",
+            "sg" to "65",
+            "de" to "49",
+            "fr" to "33",
+            "np" to "977",
+            "bd" to "880",
+            "pk" to "92"
+        )
+
         fun normalizeDigits(phone: String): String {
             return phone.replace(Regex("""[^\d+]"""), "")
         }
 
-        /**
-         * Formats a phone number for wa.me deep links (digits only, adding India country code
-         * 91 when a standard 10-digit local number is provided without a country prefix).
-         */
-        fun toWhatsAppDigits(phone: String): String {
-            val digitsOnly = phone.replace(Regex("""[^\d]"""), "")
+        fun toWhatsAppDigits(phone: String, defaultCountryDialCode: String = "91"): String {
+            val trimmed = phone.trim()
+            val digitsOnly = trimmed.replace(Regex("""[^\d]"""), "")
             return when {
-                digitsOnly.startsWith("0") && digitsOnly.length == 11 -> "91${digitsOnly.drop(1)}"
-                digitsOnly.length == 10 -> "91$digitsOnly"
+                trimmed.startsWith("+") -> digitsOnly
+                digitsOnly.startsWith("0") && digitsOnly.length == 11 -> "$defaultCountryDialCode${digitsOnly.drop(1)}"
+                digitsOnly.length == 10 -> "$defaultCountryDialCode$digitsOnly"
                 else -> digitsOnly
             }
         }

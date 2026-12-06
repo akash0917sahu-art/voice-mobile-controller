@@ -18,6 +18,11 @@ enum class PrivilegedBridgeMode {
     ROOT_SU
 }
 
+enum class AiProvider(val displayName: String, val defaultModel: String) {
+    GEMINI("Google Gemini", "gemini-2.0-flash"),
+    OPENAI_COMPATIBLE("OpenAI / Groq / Compatible", "gpt-4o-mini")
+}
+
 data class UserSettings(
     val language: VoiceLanguage = VoiceLanguage.AUTO_DETECT,
     val ttsEnabled: Boolean = true,
@@ -26,8 +31,10 @@ data class UserSettings(
     val continuousListenEnabled: Boolean = false,
     val privilegedBridgeMode: PrivilegedBridgeMode = PrivilegedBridgeMode.DISABLED,
     val aiBrainEnabled: Boolean = false,
+    val aiProvider: AiProvider = AiProvider.GEMINI,
     val aiApiKey: String = "",
-    val aiModelName: String = "gemini-2.0-flash"
+    val aiModelName: String = "gemini-2.0-flash",
+    val aiBaseUrl: String = "https://api.openai.com/v1/chat/completions"
 )
 
 class AppPreferences(context: Context) : CommandAliasStore {
@@ -77,17 +84,29 @@ class AppPreferences(context: Context) : CommandAliasStore {
         _settings.value = _settings.value.copy(privilegedBridgeMode = mode)
     }
 
-    fun setAiBrainConfig(enabled: Boolean, apiKey: String, modelName: String) {
-        val cleanModel = modelName.trim().ifEmpty { "gemini-2.0-flash" }
+    fun setAiBrainConfig(
+        enabled: Boolean,
+        provider: AiProvider,
+        apiKey: String,
+        modelName: String,
+        baseUrl: String
+    ) {
+        val cleanKey = apiKey.trim()
+        val cleanModel = modelName.trim().ifEmpty { provider.defaultModel }
+        val cleanUrl = baseUrl.trim().ifEmpty { "https://api.openai.com/v1/chat/completions" }
         prefs.edit()
             .putBoolean(KEY_AI_ENABLED, enabled)
-            .putString(KEY_AI_API_KEY, apiKey.trim())
+            .putString(KEY_AI_PROVIDER, provider.name)
+            .putString(KEY_AI_API_KEY, SecureKeyStore.encrypt(cleanKey))
             .putString(KEY_AI_MODEL, cleanModel)
+            .putString(KEY_AI_BASE_URL, cleanUrl)
             .apply()
         _settings.value = _settings.value.copy(
             aiBrainEnabled = enabled,
-            aiApiKey = apiKey.trim(),
-            aiModelName = cleanModel
+            aiProvider = provider,
+            aiApiKey = cleanKey,
+            aiModelName = cleanModel,
+            aiBaseUrl = cleanUrl
         )
     }
 
@@ -159,6 +178,13 @@ class AppPreferences(context: Context) : CommandAliasStore {
         val bridgeMode = PrivilegedBridgeMode.entries.firstOrNull { it.name == modeName }
             ?: PrivilegedBridgeMode.DISABLED
 
+        val providerName = prefs.getString(KEY_AI_PROVIDER, AiProvider.GEMINI.name)
+        val aiProvider = AiProvider.entries.firstOrNull { it.name == providerName }
+            ?: AiProvider.GEMINI
+
+        val storedKey = prefs.getString(KEY_AI_API_KEY, "").orEmpty()
+        val decryptedKey = SecureKeyStore.decrypt(storedKey)
+
         return UserSettings(
             language = language,
             ttsEnabled = prefs.getBoolean(KEY_TTS_ENABLED, true),
@@ -167,9 +193,12 @@ class AppPreferences(context: Context) : CommandAliasStore {
             continuousListenEnabled = prefs.getBoolean(KEY_CONTINUOUS_LISTEN, false),
             privilegedBridgeMode = bridgeMode,
             aiBrainEnabled = prefs.getBoolean(KEY_AI_ENABLED, false),
-            aiApiKey = prefs.getString(KEY_AI_API_KEY, "").orEmpty(),
-            aiModelName = prefs.getString(KEY_AI_MODEL, "gemini-2.0-flash").orEmpty()
-                .ifBlank { "gemini-2.0-flash" }
+            aiProvider = aiProvider,
+            aiApiKey = decryptedKey,
+            aiModelName = prefs.getString(KEY_AI_MODEL, aiProvider.defaultModel).orEmpty()
+                .ifBlank { aiProvider.defaultModel },
+            aiBaseUrl = prefs.getString(KEY_AI_BASE_URL, "https://api.openai.com/v1/chat/completions")
+                .orEmpty().ifBlank { "https://api.openai.com/v1/chat/completions" }
         )
     }
 
@@ -182,8 +211,10 @@ class AppPreferences(context: Context) : CommandAliasStore {
         private const val KEY_CONTINUOUS_LISTEN = "continuous_listen"
         private const val KEY_PRIVILEGED_MODE = "privileged_bridge_mode"
         private const val KEY_AI_ENABLED = "ai_brain_enabled"
+        private const val KEY_AI_PROVIDER = "ai_provider"
         private const val KEY_AI_API_KEY = "ai_api_key"
         private const val KEY_AI_MODEL = "ai_model_name"
+        private const val KEY_AI_BASE_URL = "ai_base_url"
         private const val KEY_ALIASES_JSON = "custom_command_aliases_json"
     }
 }

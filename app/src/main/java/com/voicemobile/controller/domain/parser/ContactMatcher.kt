@@ -16,7 +16,8 @@ object ContactMatcher {
 
     private val honorificSuffixes = setOf(
         "bhai", "bhaiya", "bhaiyaa", "ji", "sir", "di", "didi", "bro",
-        "भाई", "भैया", "जी", "सर", "दीदी"
+        "dost", "friend", "mitr", "yaar", "uncle", "aunty",
+        "भाई", "भैया", "जी", "सर", "दीदी", "दोस्त", "यार"
     )
 
     private val relationAliases: Map<String, List<String>> = mapOf(
@@ -121,9 +122,11 @@ object ContactMatcher {
 
         val result = linkedSetOf(norm)
 
-        // Add transliterated words if Devanagari tokens match known common names/relations
+        // Add transliterated words if Devanagari tokens match known hints or phonetic transliteration
         val words = norm.split(' ').filter { it.isNotEmpty() }
-        val transliteratedWords = words.map { hindiToLatinNameHints[it] ?: it }
+        val transliteratedWords = words.map {
+            hindiToLatinNameHints[it] ?: DevanagariTransliterator.transliterate(it)
+        }
         val transliterated = transliteratedWords.joinToString(" ")
         if (transliterated != norm) {
             result.add(transliterated)

@@ -216,16 +216,20 @@ class VoiceAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
-    fun isWhatsAppInForeground(): Boolean {
-        val pkg = rootInActiveWindow?.packageName?.toString()
+    fun getCurrentForegroundPackage(): String? {
+        return rootInActiveWindow?.packageName?.toString()
             ?: AccessibilityBridge.activePackage.value
-            ?: return false
+    }
+
+    fun isWhatsAppInForeground(): Boolean {
+        val pkg = getCurrentForegroundPackage() ?: return false
         return pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b"
     }
 
     fun prepareWhatsAppDraft(text: String): Boolean {
         if (!isWhatsAppInForeground()) return false
         val composer = findWhatsAppComposerNode() ?: return false
+        composer.refresh()
         if (!composer.isFocused) {
             composer.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             composer.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -240,6 +244,7 @@ class VoiceAccessibilityService : AccessibilityService() {
         if (!isWhatsAppInForeground()) return false
         val roots = collectRootNodes()
         for (root in roots) {
+            root.refresh()
             val sendBtn = findWhatsAppSendButton(root)
             if (sendBtn != null) {
                 if (sendBtn.isClickable && sendBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
@@ -257,40 +262,39 @@ class VoiceAccessibilityService : AccessibilityService() {
 
     fun isWhatsAppDraftStillPresent(expectedDraft: String): Boolean {
         val composer = findWhatsAppComposerNode() ?: return false
+        composer.refresh()
         val currentText = composer.text?.toString()?.trim().orEmpty()
         return currentText == expectedDraft.trim()
     }
 
-    fun searchInActiveApp(query: String): ActionResult {
+    fun hasEditableInput(): Boolean {
+        for (root in collectRootNodes()) {
+            if (findFirstEditableNode(root) != null) return true
+        }
+        return false
+    }
+
+    fun tapSearchTrigger(): Boolean {
+        return tapElementByText("search").success || tapElementByText("खोजें").success
+    }
+
+    fun enterSearchQuery(query: String): ActionResult {
         if (query.isBlank()) {
             return ActionResult(false, "Search query is empty.")
         }
-        val roots = collectRootNodes()
-        var editable: AccessibilityNodeInfo? = null
-        for (root in roots) {
-            editable = findFirstEditableNode(root)
-            if (editable != null) break
+        var inputNode: AccessibilityNodeInfo? = null
+        for (root in collectRootNodes()) {
+            inputNode = findFirstEditableNode(root)
+            if (inputNode != null) break
         }
-        if (editable == null) {
-            val tapSearchRes = tapElementByText("search")
-            if (!tapSearchRes.success) {
-                return ActionResult(
-                    success = false,
-                    message = "No search input or Search button found on the active screen.",
-                    verifiedCompletion = false
-                )
-            }
-            for (root in collectRootNodes()) {
-                editable = findFirstEditableNode(root)
-                if (editable != null) break
-            }
+        if (inputNode == null) {
+            return ActionResult(
+                success = false,
+                message = "No active search input box found.",
+                verifiedCompletion = false
+            )
         }
-        val inputNode = editable ?: return ActionResult(
-            success = false,
-            message = "Tapped Search, awaiting search box input.",
-            verifiedCompletion = false
-        )
-
+        inputNode.refresh()
         if (!inputNode.isFocused) {
             inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
             inputNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -311,6 +315,13 @@ class VoiceAccessibilityService : AccessibilityService() {
             spokenFeedback = "Searching for $query",
             verifiedCompletion = true
         )
+    }
+
+    fun searchInActiveApp(query: String): ActionResult {
+        if (!hasEditableInput()) {
+            tapSearchTrigger()
+        }
+        return enterSearchQuery(query)
     }
 
     private fun findWhatsAppComposerNode(): AccessibilityNodeInfo? {

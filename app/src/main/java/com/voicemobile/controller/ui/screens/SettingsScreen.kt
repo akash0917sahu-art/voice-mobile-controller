@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.voicemobile.controller.data.AiProvider
 import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.data.UserSettings
 import com.voicemobile.controller.domain.model.CommandAlias
@@ -58,6 +59,7 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     settings: UserSettings,
     aliases: List<CommandAlias>,
+    aiTestStatus: String?,
     bridgeStatusMessage: String?,
     isRootBinaryPresent: Boolean,
     isRishBinaryPresent: Boolean,
@@ -66,7 +68,8 @@ fun SettingsScreen(
     onTtsRateChange: (Float) -> Unit,
     onTtsVolumeChange: (Float) -> Unit,
     onContinuousToggle: (Boolean) -> Unit,
-    onSaveAiBrain: (Boolean, String, String) -> Unit,
+    onSaveAiBrain: (Boolean, AiProvider, String, String, String) -> Unit,
+    onTestAiBrain: () -> Unit,
     onAddAlias: (String, SafeAliasTarget, String?) -> Unit,
     onRemoveAlias: (String) -> Unit,
     onBridgeModeSelected: (PrivilegedBridgeMode) -> Unit,
@@ -76,8 +79,10 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     var aiEnabledDraft by remember(settings.aiBrainEnabled) { mutableStateOf(settings.aiBrainEnabled) }
+    var aiProviderDraft by remember(settings.aiProvider) { mutableStateOf(settings.aiProvider) }
     var aiKeyDraft by remember(settings.aiApiKey) { mutableStateOf(settings.aiApiKey) }
     var aiModelDraft by remember(settings.aiModelName) { mutableStateOf(settings.aiModelName) }
+    var aiBaseUrlDraft by remember(settings.aiBaseUrl) { mutableStateOf(settings.aiBaseUrl) }
 
     var aliasPhraseDraft by rememberSaveable { mutableStateOf("") }
     var aliasArgDraft by rememberSaveable { mutableStateOf("") }
@@ -286,7 +291,7 @@ fun SettingsScreen(
                         )
                     }
                     Text(
-                        text = "Local Semantic NLU always runs offline first. Enable Gemini AI fallback to interpret complex or unusual everyday sentences when online.",
+                        text = "Local Semantic NLU always runs offline first. Enable optional AI fallback (Gemini or OpenAI-compatible) for complex everyday sentences. API keys are encrypted via Android Keystore.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -295,14 +300,38 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Use Gemini AI fallback", style = MaterialTheme.typography.bodyMedium)
+                        Text("Use AI LLM fallback", style = MaterialTheme.typography.bodyMedium)
                         Switch(
                             checked = aiEnabledDraft,
                             onCheckedChange = {
                                 aiEnabledDraft = it
-                                onSaveAiBrain(it, aiKeyDraft, aiModelDraft)
+                                onSaveAiBrain(it, aiProviderDraft, aiKeyDraft, aiModelDraft, aiBaseUrlDraft)
                             }
                         )
+                    }
+                    AiProvider.entries.forEach { provider ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    aiProviderDraft = provider
+                                    aiModelDraft = provider.defaultModel
+                                    onSaveAiBrain(aiEnabledDraft, provider, aiKeyDraft, provider.defaultModel, aiBaseUrlDraft)
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = aiProviderDraft == provider,
+                                onClick = {
+                                    aiProviderDraft = provider
+                                    aiModelDraft = provider.defaultModel
+                                    onSaveAiBrain(aiEnabledDraft, provider, aiKeyDraft, provider.defaultModel, aiBaseUrlDraft)
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(provider.displayName, style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                     OutlinedTextField(
                         value = aiKeyDraft,
@@ -310,7 +339,7 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        label = { Text("Gemini API Key (optional)") }
+                        label = { Text("API Key (Keystore encrypted)") }
                     )
                     OutlinedTextField(
                         value = aiModelDraft,
@@ -319,10 +348,51 @@ fun SettingsScreen(
                         singleLine = true,
                         label = { Text("Model Name") }
                     )
-                    FilledTonalButton(
-                        onClick = { onSaveAiBrain(aiEnabledDraft, aiKeyDraft, aiModelDraft) }
-                    ) {
-                        Text("Save AI Brain Settings")
+                    if (aiProviderDraft == AiProvider.OPENAI_COMPATIBLE) {
+                        OutlinedTextField(
+                            value = aiBaseUrlDraft,
+                            onValueChange = { aiBaseUrlDraft = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("Chat Completions Endpoint URL") }
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            onClick = {
+                                onSaveAiBrain(
+                                    aiEnabledDraft,
+                                    aiProviderDraft,
+                                    aiKeyDraft,
+                                    aiModelDraft,
+                                    aiBaseUrlDraft
+                                )
+                            }
+                        ) {
+                            Text("Save")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onSaveAiBrain(
+                                    aiEnabledDraft,
+                                    aiProviderDraft,
+                                    aiKeyDraft,
+                                    aiModelDraft,
+                                    aiBaseUrlDraft
+                                )
+                                onTestAiBrain()
+                            }
+                        ) {
+                            Text("Test AI Brain")
+                        }
+                    }
+                    if (!aiTestStatus.isNullOrBlank()) {
+                        Text(
+                            text = aiTestStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }

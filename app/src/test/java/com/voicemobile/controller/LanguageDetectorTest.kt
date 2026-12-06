@@ -10,6 +10,8 @@ class LanguageDetectorTest {
     @Test
     fun `detects English utterances`() {
         assertEquals(LanguageStyle.ENGLISH, LanguageDetector.detect("Open WhatsApp."))
+        assertEquals(LanguageStyle.ENGLISH, LanguageDetector.detect("Open WhatsApp sir"))
+        assertEquals(LanguageStyle.ENGLISH, LanguageDetector.detect("What's the time sir?"))
         assertEquals(LanguageStyle.ENGLISH, LanguageDetector.detect("Call my brother."))
         assertEquals(LanguageStyle.ENGLISH, LanguageDetector.detect("Send a message to Suraj saying I am coming home."))
         assertEquals(LanguageStyle.ENGLISH, LanguageDetector.detect("What's the time?"))

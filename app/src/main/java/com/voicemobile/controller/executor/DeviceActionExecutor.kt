@@ -76,9 +76,9 @@ class DeviceActionExecutor(
 
     override fun hasContactsPermission(): Boolean = contactResolver.hasContactsPermission()
 
-    override fun findContact(query: String): ContactEntry? = contactResolver.findContact(query)
+    override suspend fun findContact(query: String): ContactEntry? = contactResolver.findContact(query)
 
-    override fun findMatchingContacts(query: String): List<ContactEntry> =
+    override suspend fun findMatchingContacts(query: String): List<ContactEntry> =
         contactResolver.findContacts(query)
 
     fun isInternetAvailable(): Boolean = weatherService.isInternetAvailable()
@@ -88,7 +88,8 @@ class DeviceActionExecutor(
     }
 
     override fun openWhatsAppChat(phoneNumber: String, draftText: String?): ActionResult {
-        val waDigits = ContactResolver.toWhatsAppDigits(phoneNumber)
+        val defaultCountry = contactResolver.detectDefaultCountryDialCode()
+        val waDigits = ContactResolver.toWhatsAppDigits(phoneNumber, defaultCountry)
         if (waDigits.isEmpty()) {
             return ActionResult(
                 success = false,
@@ -135,13 +136,13 @@ class DeviceActionExecutor(
 
     override suspend fun prepareWhatsAppDraft(draftText: String): Boolean {
         val service = AccessibilityBridge.getService() ?: return false
-        repeat(8) {
+        repeat(16) {
             if (service.isWhatsAppInForeground()) {
                 if (service.prepareWhatsAppDraft(draftText)) {
                     return true
                 }
             }
-            delay(200L)
+            delay(250L)
         }
         return false
     }
@@ -286,8 +287,25 @@ class DeviceActionExecutor(
                 detectedLanguage = lang,
                 verifiedCompletion = false
             )
+        val foregroundPkg = service.getCurrentForegroundPackage()
+        if (!appQuery.isNullOrBlank()) {
+            val installed = queryLaunchableApps()
+            val targetApp = AppNameMatcher.findBestMatch(appQuery, installed)
+            if (targetApp != null && foregroundPkg != null && foregroundPkg != targetApp.packageName) {
+                val msg = when (lang) {
+                    LanguageStyle.HINDI ->
+                        "${targetApp.label} अभी स्क्रीन पर खुला नहीं है सर।"
+                    LanguageStyle.HINGLISH ->
+                        "${targetApp.label} अभी foreground में open नहीं है सर।"
+                    LanguageStyle.ENGLISH ->
+                        "${targetApp.label} is not currently open in the foreground, sir."
+                }
+                return ActionResult(false, msg, msg, lang, verifiedCompletion = false)
+            }
+        }
+
         val ok = service.performNavigation(NavigationTarget.HOME).success
-        val targetLabel = appQuery ?: "app"
+        val targetLabel = appQuery ?: "active app"
         return if (ok) {
             val msg = when (lang) {
                 LanguageStyle.HINDI ->
@@ -303,7 +321,7 @@ class DeviceActionExecutor(
         }
     }
 
-    override fun searchInApp(appQuery: String?, query: String, lang: LanguageStyle): ActionResult {
+    override suspend fun searchInApp(appQuery: String?, query: String, lang: LanguageStyle): ActionResult {
         val appLower = appQuery?.trim()?.lowercase(Locale.ROOT).orEmpty()
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
 
@@ -330,10 +348,10 @@ class DeviceActionExecutor(
 
         val service = AccessibilityBridge.getService()
         if (appQuery.isNullOrBlank() && service != null) {
-            return service.searchInActiveApp(query).copy(detectedLanguage = lang)
+            return performAccessibilitySearchWithWait(service, query, lang)
         }
 
-        // If a specific app was named, launch it first or run web search fallback
+        // Launch named app and automate its search box via Accessibility if available
         if (!appQuery.isNullOrBlank()) {
             val installed = queryLaunchableApps()
             val match = AppNameMatcher.findBestMatch(appQuery, installed)
@@ -342,11 +360,18 @@ class DeviceActionExecutor(
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     appContext.startActivity(launch)
+                    repeat(10) {
+                        if (service.getCurrentForegroundPackage() == match.packageName) return@repeat
+                        delay(200L)
+                    }
+                    val searchRes = performAccessibilitySearchWithWait(service, query, lang)
+                    if (searchRes.success) return searchRes
+
                     val msg = when (lang) {
                         LanguageStyle.HINDI, LanguageStyle.HINGLISH ->
-                            "जी सर, ${match.label} खोल दिया है। अब आप \"$query\" सर्च कर सकते हैं।"
+                            "जी सर, ${match.label} खोल दिया है, लेकिन अपने आप सर्च बॉक्स नहीं मिला। कृपया \"$query\" टाइप करें।"
                         LanguageStyle.ENGLISH ->
-                            "Opened ${match.label} so you can search for \"$query\"."
+                            "Opened ${match.label}, but could not locate its search box automatically."
                     }
                     return ActionResult(true, msg, msg, lang, verifiedCompletion = false)
                 }
@@ -357,6 +382,21 @@ class DeviceActionExecutor(
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return tryStartSearchIntent(webFallback, "Search", query, lang)
+    }
+
+    private suspend fun performAccessibilitySearchWithWait(
+        service: com.voicemobile.controller.service.VoiceAccessibilityService,
+        query: String,
+        lang: LanguageStyle
+    ): ActionResult {
+        if (!service.hasEditableInput()) {
+            service.tapSearchTrigger()
+            repeat(10) {
+                delay(150L)
+                if (service.hasEditableInput()) return@repeat
+            }
+        }
+        return service.enterSearchQuery(query).copy(detectedLanguage = lang)
     }
 
     private fun tryStartSearchIntent(

@@ -41,10 +41,10 @@ class ConversationManagerTest {
 
         override fun hasContactsPermission(): Boolean = contactsGranted
 
-        override fun findContact(query: String): ContactEntry? =
+        override suspend fun findContact(query: String): ContactEntry? =
             ContactMatcher.findBestMatch(query, contacts)
 
-        override fun findMatchingContacts(query: String): List<ContactEntry> =
+        override suspend fun findMatchingContacts(query: String): List<ContactEntry> =
             ContactMatcher.findAllMatches(query, contacts)
 
         override fun isWhatsAppInstalled(): Boolean = whatsAppInstalled
@@ -83,7 +83,7 @@ class ConversationManagerTest {
         override fun closeApp(appQuery: String?, lang: LanguageStyle): ActionResult =
             ActionResult(true, "Moved $appQuery to background", "Returning home", lang, true)
 
-        override fun searchInApp(appQuery: String?, query: String, lang: LanguageStyle): ActionResult {
+        override suspend fun searchInApp(appQuery: String?, query: String, lang: LanguageStyle): ActionResult {
             searchedQueries.add(appQuery to query)
             return ActionResult(true, "Searching $appQuery for $query", "Searching", lang, true)
         }
@@ -251,5 +251,64 @@ class ConversationManagerTest {
         assertTrue(llmRes.success)
         assertNotNull(manager.lastPipelineTrace.value)
         assertEquals("AI Model (test)", manager.lastPipelineTrace.value?.entities?.source)
+    }
+
+    @Test
+    fun `missing recipient triggers AwaitingRecipient for message bhejo and call karna hai`() = runTest {
+        val gateway = FakeGateway()
+        val manager = ConversationManager(gateway)
+
+        val msgNoRecipient = manager.handleUtterance("Message bhejo")
+        assertTrue(msgNoRecipient.success)
+        assertTrue(manager.state.value is ConversationState.AwaitingRecipient)
+
+        manager.resetConversation()
+        val callNoRecipient = manager.handleUtterance("Call karna hai")
+        assertTrue(callNoRecipient.success)
+        assertTrue(manager.state.value is ConversationState.AwaitingRecipient)
+    }
+
+    @Test
+    fun `raw phone number call skips contacts lookup and stale context expires after TTL`() = runTest {
+        var now = 1000L
+        val gateway = FakeGateway().apply { contactsGranted = false }
+        val manager = ConversationManager(gateway, contextTtlMillis = 120_000L, clock = { now })
+
+        val rawCall = manager.handleUtterance("Call 9876543210")
+        assertTrue(rawCall.success)
+        assertTrue(manager.state.value is ConversationState.AwaitingCallConfirmation)
+
+        // Advance time beyond 2 minute TTL -> pending confirmation should expire cleanly
+        now += 150_000L
+        val lateYes = manager.handleUtterance("Yes")
+        assertFalse(lateYes.success)
+        assertEquals(ConversationState.Idle, manager.state.value)
+    }
+
+    @Test
+    fun `switching to a major new task clears stale message body context`() = runTest {
+        val gateway = FakeGateway()
+        val manager = ConversationManager(gateway)
+
+        manager.handleUtterance("Suraj bhai ko message bhejo")
+        assertTrue(manager.state.value is ConversationState.AwaitingMessageBody)
+
+        manager.handleUtterance("Open YouTube")
+        assertEquals(ConversationState.Idle, manager.state.value)
+    }
+
+    @Test
+    fun `voice command learning stores safe alias and executes it`() = runTest {
+        val gateway = FakeGateway()
+        val store = InMemoryAliasStore()
+        val manager = ConversationManager(gateway, aliasStore = store)
+
+        val learnRes = manager.handleUtterance("Jab main bolun batti jala to torch on karo")
+        assertTrue(learnRes.success)
+        assertEquals(1, store.getAliases().size)
+
+        val runRes = manager.handleUtterance("batti jala")
+        assertTrue(runRes.success)
+        assertEquals("Learned Alias", manager.lastPipelineTrace.value?.entities?.source)
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
@@ -25,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.voicemobile.controller.domain.model.CommandLogEntry
+import com.voicemobile.controller.ui.theme.StatusAmber
 import com.voicemobile.controller.ui.theme.StatusGreen
 import com.voicemobile.controller.ui.theme.StatusRed
 import java.text.SimpleDateFormat
@@ -105,9 +107,17 @@ private fun CommandLogItem(
             verticalAlignment = Alignment.Top
         ) {
             Icon(
-                imageVector = if (entry.success) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                imageVector = when {
+                    entry.success && entry.verified -> Icons.Rounded.CheckCircle
+                    entry.success -> Icons.Rounded.Warning
+                    else -> Icons.Rounded.ErrorOutline
+                },
                 contentDescription = null,
-                tint = if (entry.success) StatusGreen else StatusRed,
+                tint = when {
+                    entry.success && entry.verified -> StatusGreen
+                    entry.success -> StatusAmber
+                    else -> StatusRed
+                },
                 modifier = Modifier
                     .padding(top = 2.dp)
                     .size(20.dp)

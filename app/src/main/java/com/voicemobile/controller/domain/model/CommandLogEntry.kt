@@ -6,5 +6,6 @@ data class CommandLogEntry(
     val rawTranscript: String,
     val parsedSummary: String,
     val success: Boolean,
-    val resultMessage: String
+    val resultMessage: String,
+    val verified: Boolean = success
 )

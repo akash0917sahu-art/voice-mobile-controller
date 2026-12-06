@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.voicemobile.controller.data.AiProvider
 import com.voicemobile.controller.data.AppPreferences
 import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.data.UserSettings
@@ -21,7 +22,6 @@ import com.voicemobile.controller.domain.model.PipelineTrace
 import com.voicemobile.controller.domain.model.SafeAliasTarget
 import com.voicemobile.controller.domain.model.VoiceCommand
 import com.voicemobile.controller.domain.parser.ConversationManager
-import com.voicemobile.controller.domain.parser.SemanticIntentAnalyzer
 import com.voicemobile.controller.domain.parser.VoiceCommandParser
 import com.voicemobile.controller.executor.DeviceActionExecutor
 import com.voicemobile.controller.executor.DeviceCallState
@@ -61,8 +61,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val privilegedBridge = PrivilegedCommandBridge()
     private val actionExecutor = DeviceActionExecutor(appContext, privilegedBridge)
     private val llmClassifier = HttpLlmIntentClassifier(
+        providerSelector = { settings.value.aiProvider },
         apiKeyProvider = { settings.value.aiApiKey },
         modelProvider = { settings.value.aiModelName },
+        baseUrlProvider = { settings.value.aiBaseUrl },
         enabledProvider = { settings.value.aiBrainEnabled },
         networkChecker = { actionExecutor.isInternetAvailable() }
     )
@@ -100,6 +102,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _permissionRequestNeeded = MutableStateFlow<String?>(null)
     val permissionRequestNeeded: StateFlow<String?> = _permissionRequestNeeded.asStateFlow()
+
+    private val _aiTestStatus = MutableStateFlow<String?>(null)
+    val aiTestStatus: StateFlow<String?> = _aiTestStatus.asStateFlow()
 
     val listenerState: StateFlow<ListenerState>
     val partialTranscript: StateFlow<String>
@@ -248,8 +253,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ttsManager.setSpeechVolume(volume)
     }
 
-    fun setAiBrainConfig(enabled: Boolean, apiKey: String, modelName: String) {
-        preferences.setAiBrainConfig(enabled, apiKey, modelName)
+    fun setAiBrainConfig(
+        enabled: Boolean,
+        provider: AiProvider,
+        apiKey: String,
+        modelName: String,
+        baseUrl: String
+    ) {
+        preferences.setAiBrainConfig(enabled, provider, apiKey, modelName, baseUrl)
+        _aiTestStatus.value = null
+    }
+
+    fun testAiBrainConnection() {
+        _aiTestStatus.value = "Testing AI connection..."
+        viewModelScope.launch {
+            val (_, message) = llmClassifier.testConnection()
+            _aiTestStatus.value = message
+        }
     }
 
     fun addAlias(phrase: String, target: SafeAliasTarget, argument: String?) {
@@ -299,19 +319,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
 
-        val previewParse = SemanticIntentAnalyzer.analyze(
-            rawInput = trimmed,
-            conversationState = conversationState.value,
-            aliases = aliases.value
-        )
-        _lastParsedSummary.value = VoiceCommandParser.describe(previewParse.command)
+        _lastParsedSummary.value = "Analyzing..."
 
         viewModelScope.launch {
-            if (previewParse.command is VoiceCommand.StopListening) {
-                setContinuousListening(false)
-                voiceListener.stopListening()
-            }
-
             var announced = false
             val result = conversationManager.handleUtterance(
                 rawTranscript = trimmed,
@@ -329,10 +339,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
 
             val trace = conversationManager.lastPipelineTrace.value
+            if (trace?.entities?.intentName == "StopListening") {
+                setContinuousListening(false)
+                voiceListener.stopListening()
+            }
+
             val summary = if (trace != null) {
                 "${trace.entities.intentName} (${trace.entities.source}) • [${result.detectedLanguage.name.lowercase()}]"
             } else {
-                "${VoiceCommandParser.describe(previewParse.command)} • [${result.detectedLanguage.name.lowercase()}]"
+                "${VoiceCommandParser.describe(VoiceCommand.Unknown(trimmed))} • [${result.detectedLanguage.name.lowercase()}]"
             }
             _lastParsedSummary.value = summary
 
@@ -342,7 +357,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 rawTranscript = trimmed,
                 parsedSummary = summary,
                 success = result.success,
-                resultMessage = result.message
+                resultMessage = result.message,
+                verified = result.verifiedCompletion
             )
             _logs.value = (listOf(entry) + _logs.value).take(60)
 

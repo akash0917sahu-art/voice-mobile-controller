@@ -40,11 +40,24 @@ class NaturalLanguage100PlusTest {
             "WhatsApp message to Papa",
             "Rahul ko whatsapp pe message bhejna hai",
             "Bhai ko whatsapp kar do",
-            "Send msg to Amit on whatsapp"
+            "Send msg to Amit on whatsapp",
+            "Message bhejo Suraj ko",
+            "WhatsApp karo Suraj bhai ko",
+            "Mere dost Suraj ko message bhejo",
+            "WhatsApp par Suraj ko bhejo hello",
+            "Suraj ko message bhejo: main aa raha hun",
+            "Message bhejo"
         )
         whatsappInputs.forEach { input ->
             assertTrue("Expected SendWhatsAppMessage for: $input, got ${parse(input)}", parse(input) is VoiceCommand.SendWhatsAppMessage)
         }
+
+        assertTrue(parse("Phone silent karo") == VoiceCommand.Volume(VolumeAction.MUTE))
+        assertTrue((parse("Message bhejo") as VoiceCommand.SendWhatsAppMessage).contactQuery.isEmpty())
+        assertTrue((parse("Call karna hai") as VoiceCommand.CallContact).contactQuery.isEmpty())
+        assertTrue((parse("WhatsApp par Suraj ko bhejo hello") as VoiceCommand.SendWhatsAppMessage).messageText == "hello")
+        assertTrue((parse("Suraj ko message bhejo: main aa raha hun") as VoiceCommand.SendWhatsAppMessage).messageText == "main aa raha hun")
+        assertTrue((parse("Mere dost Suraj ko message bhejo") as VoiceCommand.SendWhatsAppMessage).contactQuery.equals("Suraj", ignoreCase = true))
 
         val callInputs = listOf(
             "Call my brother.",

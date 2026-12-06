@@ -4,6 +4,7 @@ import com.voicemobile.controller.domain.model.CommandAlias
 import com.voicemobile.controller.domain.model.ConversationState
 import com.voicemobile.controller.domain.model.ExtractedEntities
 import com.voicemobile.controller.domain.model.NavigationTarget
+import com.voicemobile.controller.domain.model.SafeAliasTarget
 import com.voicemobile.controller.domain.model.ScrollDirection
 import com.voicemobile.controller.domain.model.SettingsSection
 import com.voicemobile.controller.domain.model.VoiceCommand
@@ -123,8 +124,13 @@ object SemanticIntentAnalyzer {
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
+        // 7b. Voice Command Learning ("Jab main bolun batti jala to torch on karo")
+        parseVoiceLearnAlias(correctedRaw, norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+
         // 8. Flexible WhatsApp / Messaging Intent ("WhatsApp par Suraj bhai ko message bhejo",
-        //    "Jarvis, Suraj bhai ko text kar do", "Mere bhai ko WhatsApp pe kuch bhejna hai")
+        //    "Message bhejo Suraj ko", "Message bhejo", "Mere bhai ko WhatsApp pe kuch bhejna hai")
         parseFlexibleWhatsApp(correctedRaw, norm, lastContactName)?.let { cmd ->
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
@@ -307,6 +313,16 @@ object SemanticIntentAnalyzer {
             previousContext = previousContext,
             source = source
         )
+        is VoiceCommand.LearnAlias -> ExtractedEntities(
+            intentName = "LearnAlias",
+            action = "learn_alias",
+            parameters = mapOf(
+                "phrase" to command.phrase,
+                "target" to command.target.name
+            ),
+            previousContext = previousContext,
+            source = source
+        )
         is VoiceCommand.Unknown -> ExtractedEntities(
             intentName = "Unknown",
             action = "unknown",
@@ -443,17 +459,22 @@ object SemanticIntentAnalyzer {
             norm.contains("text") || norm.contains("bhej") || norm.contains("मैसेज") || norm.contains("संदेश")
         val hasSendVerb = norm.contains("bhej") || norm.contains("send") ||
             norm.contains("karo") || norm.contains("kar do") || norm.contains("kardo") ||
+            norm.contains("karna") || norm.contains("bol do") || norm.contains("keh do") ||
             norm.contains("text") || norm.contains("भेज") || norm.contains("करो")
 
         if (!hasWhatsApp && !(hasMsgWord && hasSendVerb)) return null
         // Exclude pure "open whatsapp" / "whatsapp kholo"
         if (norm in setOf("open whatsapp", "whatsapp kholo", "whatsapp open", "whatsapp")) return null
 
-        // Extract body after "saying" / "that" / "ki" / "likho"
+        // Extract body after "saying" / "that" / "likho" / "bol do" / "keh do" / "ki" / ":"
         var workingRaw = raw
         var extractedBody: String? = null
         val bodySplitters = listOf(
-            Regex("""\s+(?:saying|that|with\s+message|with\s+text|likho|ki|कि)\s+(.+)$""", RegexOption.IGNORE_CASE)
+            Regex("""\s*:\s*(.+)$"""),
+            Regex(
+                """\s+(?:saying|that|with\s+message|with\s+text|likh\s+ke\s+bhejo|likh\s+kar\s+bhejo|likho|bol\s+do|keh\s+do|ki|कि)\s+(.+)$""",
+                RegexOption.IGNORE_CASE
+            )
         )
         for (splitter in bodySplitters) {
             splitter.find(workingRaw)?.let { m ->
@@ -474,10 +495,38 @@ object SemanticIntentAnalyzer {
 
         var contact: String? = null
 
-        // Hindi/Hinglish pattern: "<recipient> ko ... (bhejo/karo/bhejna hai)"
-        Regex("""^(?:mere\s+|meri\s+|my\s+)?(.+?)\s+(?:ko|को)\b""", RegexOption.IGNORE_CASE)
-            .find(cleanedForRecipient)?.let { m ->
-                contact = m.groupValues[1].trim()
+        // Strip leading verb/filler phrases before checking "<recipient> ko" so "Message bhejo Suraj ko" works
+        val verbPrefixStripped = cleanedForRecipient
+            .replace(
+                Regex(
+                    """^(?:please\s+|kindly\s+)?(?:send\s+(?:a\s+)?(?:message|msg|text)?\s*(?:to\s+)?|message\s+(?:bhejo|bhej\s+do|send\s+karo|karo|kar\s+do)?\s*|text\s+(?:bhejo|karo|kar\s+do)?\s*|bhejo\s+|karo\s+|kar\s+do\s+)""",
+                    RegexOption.IGNORE_CASE
+                ),
+                ""
+            )
+            .trim()
+
+        // Hindi/Hinglish pattern: "<recipient> ko ..."
+        Regex("""^(?:mere\s+|meri\s+|mera\s+|my\s+)?(.+?)\s+(?:ko|को)(?:\s+(.*))?$""", RegexOption.IGNORE_CASE)
+            .find(verbPrefixStripped)?.let { m ->
+                val cand = m.groupValues[1].trim()
+                if (cand.isNotEmpty() && cand.lowercase(Locale.ROOT) !in setOf("message", "msg", "text", "bhejo", "karo")) {
+                    contact = cand
+                }
+                // Check inline trailing body after "bhejo <body...>" (e.g. "WhatsApp par Suraj ko bhejo hello")
+                val afterKo = m.groupValues.getOrNull(2)?.trim().orEmpty()
+                if (extractedBody.isNullOrBlank() && afterKo.isNotEmpty()) {
+                    val afterVerb = afterKo.replace(
+                        Regex(
+                            """^(?:pe\s+|par\s+|me\s+|mein\s+)?(?:(?:message|msg|text|kuch|something)\s+)?(?:bhejo|bhej\s+do|bhej\s+dena|send\s+karo|send|karo|kar\s+do|kardo|bhejna\s+hai)\s*""",
+                            RegexOption.IGNORE_CASE
+                        ),
+                        ""
+                    ).trim().trimEnd('.', '।')
+                    if (afterVerb.isNotEmpty() && afterVerb.lowercase(Locale.ROOT) !in placeholderBodies) {
+                        extractedBody = afterVerb
+                    }
+                }
             }
 
         // English pattern: "... to <recipient>"
@@ -493,7 +542,7 @@ object SemanticIntentAnalyzer {
             Regex("""^(?:text|message|msg|ping)\s+(?:my\s+)?(.+?)$""", RegexOption.IGNORE_CASE)
                 .find(cleanedForRecipient)?.let { m ->
                     val cand = m.groupValues[1]
-                        .replace(Regex("""\b(karo|kar\s+do|kardo|bhejo|send|please)\b""", RegexOption.IGNORE_CASE), "")
+                        .replace(Regex("""\b(karo|kar\s+do|kardo|karna\s+hai|bhejo|bhej\s+do|bhejna\s+hai|send|please)\b""", RegexOption.IGNORE_CASE), "")
                         .trim()
                     if (cand.isNotEmpty() && cand.lowercase(Locale.ROOT) !in placeholderBodies) {
                         contact = cand
@@ -502,7 +551,8 @@ object SemanticIntentAnalyzer {
         }
 
         val resolvedContact = contact
-            ?.replace(Regex("""^(?:my|mere|meri)\s+""", RegexOption.IGNORE_CASE), "")
+            ?.replace(Regex("""^(?:my|mere|meri|mera)\s+""", RegexOption.IGNORE_CASE), "")
+            ?.replace(Regex("""^(?:dost|friend|mitr|yaar)\s+""", RegexOption.IGNORE_CASE), "")
             ?.replace(Regex("""[\p{Punct}।]+$"""), "")
             ?.trim()
             ?.let { if (it.lowercase(Locale.ROOT) in recipientPronouns && !lastContactName.isNullOrBlank()) lastContactName else it }
@@ -519,25 +569,39 @@ object SemanticIntentAnalyzer {
             norm.contains("कॉल") || norm.contains("फोन") || norm.contains("फ़ोन")
         val hasVerb = norm.contains("karo") || norm.contains("lagao") || norm.contains("laga") ||
             norm.contains("mila") || norm.contains("call") || norm.contains("dial") ||
-            norm.contains("करो") || norm.contains("लगाओ") || norm.contains("करना")
+            norm.contains("karna") || norm.contains("करो") || norm.contains("लगाओ") || norm.contains("करना")
         if (!hasCall || !hasVerb) return null
+        if (norm.contains("silent") || norm.contains("mute") || norm.contains("battery") || norm.contains("setting")) {
+            return null
+        }
+
+        val strippedPrefix = norm.replace(
+            Regex("""^(?:please\s+)?(?:call\s+karo|call\s+karna\s+hai|phone\s+lagao|phone\s+lagana\s+hai|call|phone|dial)\s+"""),
+            ""
+        ).trim()
 
         var contact = ""
-        Regex("""^(?:mere\s+|my\s+)?(.+?)\s+(?:ko|को)\s+(?:call|phone|कॉल|फोन)""").find(norm)?.let { m ->
+        Regex("""^(?:mere\s+|meri\s+|my\s+)?(.+?)\s+(?:ko|को)(?:\s|$)""").find(strippedPrefix)?.let { m ->
             contact = m.groupValues[1].trim()
+        }
+        if (contact.isEmpty()) {
+            Regex("""^(?:mere\s+|meri\s+|my\s+)?(.+?)\s+(?:ko|को)\s+(?:call|phone|कॉल|फोन)""").find(norm)?.let { m ->
+                contact = m.groupValues[1].trim()
+            }
         }
         if (contact.isEmpty()) {
             Regex("""\b(?:call|dial|phone)\s+(?:karo\s+|karna\s+hai\s+|lagao\s+|lagana\s+hai\s+|to\s+)?(?:my\s+)?(.+?)(?:\s+(?:ko|please))?$""")
                 .find(norm)?.let { m ->
                     val cand = m.groupValues[1].trim()
-                    if (cand !in setOf("karo", "lagao", "karna hai", "lagana hai", "laga do")) {
+                    if (cand !in setOf("karo", "lagao", "karna hai", "lagana hai", "laga do", "lagana")) {
                         contact = cand
                     }
                 }
         }
 
         contact = contact
-            .replace(Regex("""^(?:my|mere|meri)\s+"""), "")
+            .replace(Regex("""^(?:my|mere|meri|mera)\s+"""), "")
+            .replace(Regex("""^(?:dost|friend|mitr|yaar)\s+"""), "")
             .trim()
         if (contact in recipientPronouns && !lastContactName.isNullOrBlank()) {
             contact = lastContactName
@@ -546,7 +610,66 @@ object SemanticIntentAnalyzer {
         return VoiceCommand.CallContact(contact)
     }
 
+    private fun parseVoiceLearnAlias(raw: String, norm: String): VoiceCommand.LearnAlias? {
+        val patterns = listOf(
+            Regex("""^(?:jab\s+main\s+bolun|jab\s+bolun|seekho)\s+['"]?(.+?)['"]?\s+(?:to|toh|matlab|means)\s+(.+)$""", RegexOption.IGNORE_CASE),
+            Regex("""^(?:learn\s+(?:command|alias)|teach)\s+['"]?(.+?)['"]?\s+(?:means|to|as|=)\s+(.+)$""", RegexOption.IGNORE_CASE)
+        )
+        for (pattern in patterns) {
+            pattern.find(raw)?.let { m ->
+                val phrase = m.groupValues[1].trim().trim('"', '\'')
+                val actionRaw = m.groupValues[2].trim()
+                if (phrase.isNotEmpty() && actionRaw.isNotEmpty()) {
+                    val parsedTarget = VoiceCommandParser.parse(TextNormalizer.correctPhonetics(actionRaw))
+                    val mapped = mapSafeAliasTarget(parsedTarget)
+                    if (mapped != null) {
+                        return VoiceCommand.LearnAlias(phrase, mapped.first, mapped.second)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun mapSafeAliasTarget(command: VoiceCommand): Pair<SafeAliasTarget, String?>? = when (command) {
+        is VoiceCommand.OpenApp -> SafeAliasTarget.OPEN_APP to command.appQuery
+        is VoiceCommand.Navigate -> when (command.target) {
+            NavigationTarget.BACK -> SafeAliasTarget.NAVIGATE_BACK to null
+            NavigationTarget.HOME -> SafeAliasTarget.NAVIGATE_HOME to null
+            else -> null
+        }
+        is VoiceCommand.Scroll -> when (command.direction) {
+            ScrollDirection.DOWN -> SafeAliasTarget.SCROLL_DOWN to null
+            ScrollDirection.UP -> SafeAliasTarget.SCROLL_UP to null
+            else -> null
+        }
+        is VoiceCommand.Torch -> when (command.enabled) {
+            true -> SafeAliasTarget.TORCH_ON to null
+            false -> SafeAliasTarget.TORCH_OFF to null
+            null -> null
+        }
+        is VoiceCommand.Volume -> when (command.action) {
+            VolumeAction.UP -> SafeAliasTarget.VOLUME_UP to null
+            VolumeAction.DOWN -> SafeAliasTarget.VOLUME_DOWN to null
+            VolumeAction.MUTE -> SafeAliasTarget.VOLUME_MUTE to null
+            else -> null
+        }
+        is VoiceCommand.OpenSettings -> if (command.section == SettingsSection.WIFI) {
+            SafeAliasTarget.OPEN_WIFI_SETTINGS to null
+        } else null
+        VoiceCommand.GetBatteryStatus -> SafeAliasTarget.GET_BATTERY to null
+        is VoiceCommand.GetWeather -> SafeAliasTarget.GET_WEATHER to command.cityQuery
+        VoiceCommand.GetTime -> SafeAliasTarget.GET_TIME to null
+        VoiceCommand.OpenContacts -> SafeAliasTarget.OPEN_CONTACTS to null
+        else -> null
+    }
+
     private fun parseFlexibleMisc(norm: String): VoiceCommand? {
+        if ((norm.contains("phone") || norm.contains("mobile")) &&
+            (norm.contains("silent") || norm.contains("mute"))
+        ) {
+            return VoiceCommand.Volume(VolumeAction.MUTE)
+        }
         // Casual "can you open <app>" / "<app> chala do" / "<app> khol do"
         Regex("""^(?:can\s+you\s+|could\s+you\s+)?(?:please\s+)?(?:open|launch|start)\s+(.+?)(?:\s+for\s+me)?$""")
             .find(norm)?.let { m ->

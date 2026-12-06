@@ -9,13 +9,15 @@ import com.voicemobile.controller.domain.model.LanguageStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 
 /**
  * Natural multilingual Text-to-Speech manager that selects high-quality voices
- * per [LanguageStyle], supports adjustable speed/volume, prevents consecutive duplicate
- * announcements, and coordinates microphone pause/resume around speech playback.
+ * per [LanguageStyle], supports adjustable speed/volume, tracks queued utterances
+ * so the microphone resumes only after ALL queued announcements finish, and prevents
+ * consecutive duplicate speech.
  */
 class TtsFeedbackManager(
     context: Context,
@@ -32,6 +34,8 @@ class TtsFeedbackManager(
 
     private var lastSpokenText: String? = null
     private var lastSpokenAtMillis: Long = 0L
+    private val pendingUtteranceIds: MutableSet<String> =
+        Collections.synchronizedSet(mutableSetOf())
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
@@ -44,26 +48,38 @@ class TtsFeedbackManager(
             selectBestVoiceFor(Locale("hi", "IN"))
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
+                    val wasIdle = !_isSpeaking.value
                     _isSpeaking.value = true
-                    onSpeechStart()
+                    if (wasIdle) {
+                        onSpeechStart()
+                    }
                 }
 
                 override fun onDone(utteranceId: String?) {
-                    _isSpeaking.value = false
-                    onSpeechDone()
+                    handleUtteranceFinished(utteranceId)
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
-                    _isSpeaking.value = false
-                    onSpeechDone()
+                    handleUtteranceFinished(utteranceId)
                 }
 
                 override fun onError(utteranceId: String?, errorCode: Int) {
-                    _isSpeaking.value = false
-                    onSpeechDone()
+                    handleUtteranceFinished(utteranceId)
                 }
             })
+        }
+    }
+
+    private fun handleUtteranceFinished(utteranceId: String?) {
+        if (utteranceId != null) {
+            pendingUtteranceIds.remove(utteranceId)
+        } else {
+            pendingUtteranceIds.clear()
+        }
+        if (pendingUtteranceIds.isEmpty()) {
+            _isSpeaking.value = false
+            onSpeechDone()
         }
     }
 
@@ -118,20 +134,28 @@ class TtsFeedbackManager(
         selectBestVoiceFor(targetLocale)
         tts?.setSpeechRate(speechRate)
 
+        if (!queueAdd) {
+            pendingUtteranceIds.clear()
+        }
+
+        val utteranceId = UUID.randomUUID().toString()
+        pendingUtteranceIds.add(utteranceId)
+
         val params = Bundle().apply {
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, speechVolume)
         }
         val mode = if (queueAdd) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
-        val utteranceId = UUID.randomUUID().toString()
         tts?.speak(clean, mode, params, utteranceId)
     }
 
     fun stop() {
+        pendingUtteranceIds.clear()
         tts?.stop()
         _isSpeaking.value = false
     }
 
     fun shutdown() {
+        pendingUtteranceIds.clear()
         tts?.stop()
         tts?.shutdown()
         tts = null

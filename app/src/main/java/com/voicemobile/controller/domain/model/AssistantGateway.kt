@@ -9,8 +9,8 @@ import com.voicemobile.controller.domain.parser.ContactEntry
  */
 interface AssistantGateway {
     fun hasContactsPermission(): Boolean
-    fun findContact(query: String): ContactEntry?
-    fun findMatchingContacts(query: String): List<ContactEntry>
+    suspend fun findContact(query: String): ContactEntry?
+    suspend fun findMatchingContacts(query: String): List<ContactEntry>
     fun isWhatsAppInstalled(): Boolean
     fun openWhatsAppChat(phoneNumber: String, draftText: String?): ActionResult
     suspend fun prepareWhatsAppDraft(draftText: String): Boolean
@@ -21,7 +21,7 @@ interface AssistantGateway {
     fun getBatteryStatus(lang: LanguageStyle): ActionResult
     fun openContacts(lang: LanguageStyle): ActionResult
     fun closeApp(appQuery: String?, lang: LanguageStyle): ActionResult
-    fun searchInApp(appQuery: String?, query: String, lang: LanguageStyle): ActionResult
+    suspend fun searchInApp(appQuery: String?, query: String, lang: LanguageStyle): ActionResult
     suspend fun executeDeviceCommand(
         command: VoiceCommand,
         lang: LanguageStyle,
