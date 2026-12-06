@@ -140,7 +140,36 @@ object SemanticIntentAnalyzer {
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
-        // 2. Preserve direct strict parser for exact/type commands first
+        // 1d. Search inside apps & Internet Search before media/weather keywords
+        parseSearchInApp(correctedRaw, norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+
+        // 1e. Brightness, Clock & Media before strict VoiceCommandParser (e.g. "Gaana chalao", "Brightness 75% karo")
+        parseBrightness(norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+        parseMediaControl(norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+        parseReadNotifications(norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+        if (isDateQuery(norm)) {
+            val cmd = VoiceCommand.GetDate
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+        parseSetAlarm(correctedRaw, norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+        parseSetTimer(correctedRaw, norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+        parseSetReminder(correctedRaw, norm)?.let { cmd ->
+            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
+        }
+
+        // 2. Preserve direct strict parser for exact/type commands
         val baseParsed = VoiceCommandParser.parse(correctedRaw)
         if (baseParsed !is VoiceCommand.Unknown) {
             val refined = if (baseParsed is VoiceCommand.OpenApp &&
@@ -162,41 +191,9 @@ object SemanticIntentAnalyzer {
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
-        // 4. Read Notifications ("Notifications padho", "WhatsApp messages batao")
-        parseReadNotifications(norm)?.let { cmd ->
-            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
-        }
-
-        // 5. Today's Date ("Aaj ki tarikh kya hai?", "What is today's date?")
-        if (isDateQuery(norm)) {
-            val cmd = VoiceCommand.GetDate
-            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
-        }
-
-        // 6. Alarms, Timers & Reminders
-        parseSetAlarm(correctedRaw, norm)?.let { cmd ->
-            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
-        }
-        parseSetTimer(correctedRaw, norm)?.let { cmd ->
-            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
-        }
-        parseSetReminder(correctedRaw, norm)?.let { cmd ->
-            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
-        }
-
         // 7. Battery status
         if (isBatteryQuery(norm)) {
             val cmd = VoiceCommand.GetBatteryStatus
-            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
-        }
-
-        // 8. Brightness Control
-        parseBrightness(norm)?.let { cmd ->
-            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
-        }
-
-        // 9. Music / Media Playback Control
-        parseMediaControl(norm)?.let { cmd ->
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
@@ -208,11 +205,6 @@ object SemanticIntentAnalyzer {
         // 11. Open Contacts
         if (isOpenContactsQuery(norm)) {
             val cmd = VoiceCommand.OpenContacts
-            return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
-        }
-
-        // 12. Search inside apps & Internet Search
-        parseSearchInApp(correctedRaw, norm)?.let { cmd ->
             return SemanticParseResult(cmd, buildEntities(cmd, contextName, "Local Semantic NLU"))
         }
 
@@ -706,6 +698,8 @@ object SemanticIntentAnalyzer {
                 VoiceCommand.MediaControl(MediaAction.NEXT)
             norm.contains("prev") || norm.contains("pichla") || norm.contains("पिछला") ->
                 VoiceCommand.MediaControl(MediaAction.PREVIOUS)
+            norm.contains("play pause") || norm.contains("toggle") ->
+                VoiceCommand.MediaControl(MediaAction.PLAY_PAUSE)
             norm.contains("pause") || norm.contains("roko") || norm.contains("rok") || norm.contains("रोको") ->
                 VoiceCommand.MediaControl(MediaAction.PAUSE)
             norm.contains("stop") || norm.contains("band") || norm.contains("बंद") ->
@@ -713,7 +707,7 @@ object SemanticIntentAnalyzer {
             norm.contains("play") || norm.contains("chala") || norm.contains("resume") ||
                 norm.contains("baja") || norm.contains("चला") || norm.contains("बजा") ->
                 VoiceCommand.MediaControl(MediaAction.PLAY)
-            else -> VoiceCommand.MediaControl(MediaAction.PLAY_PAUSE)
+            else -> null
         }
     }
 
@@ -847,11 +841,11 @@ object SemanticIntentAnalyzer {
             }
         }
 
-        // Remove platform wrappers like "WhatsApp par", "WhatsApp kholkar", "WhatsApp खोलकर"
+        // Remove platform wrappers like "WhatsApp par", "WhatsApp पर", "WhatsApp kholkar", "WhatsApp खोलकर"
         val cleanedForRecipient = workingRaw
             .replace(
                 Regex(
-                    """\b(?:on|via|through|using)?\s*whatsapp\s*(?:khol\s*kar|kholkar|khol\s*ke|open\s+kar\s*ke|par|pe|mein|me|message|msg|खोलकर)?\b""",
+                    """\b(?:on|via|through|using)?\s*whatsapp\s*(?:khol\s*kar|kholkar|khol\s*ke|open\s+kar\s*ke|par|pe|mein|me|message|msg)?\b(?:\s*(?:खोलकर|खोल\s*कर|पर|में|पे))?""",
                     RegexOption.IGNORE_CASE
                 ),
                 " "
@@ -883,7 +877,7 @@ object SemanticIntentAnalyzer {
                 val afterKo = m.groupValues.getOrNull(2)?.trim().orEmpty()
                 if (extractedBody.isNullOrBlank() && afterKo.isNotEmpty()) {
                     val verbStripRegex = Regex(
-                        """^(?:pe\s+|par\s+|me\s+|mein\s+|एक\s+)?(?:(?:message|msg|text|kuch|something|मैसेज|संदेश|कुछ)\s+)?(?:bhejo|bhej\s+do|bhej\s+dena|bhejna\s+hai|send\s+karo|send|karo|kar\s+do|kardo|karna\s+hai|भेजो|भेज\s+दो|करना\s+है)\s*|\s*(?:bhejo|bhej\s+do|bhej\s+dena|send\s+karo|send|karo|kar\s+do|kardo|भेजो|भेज\s+दो|कर\s+दो)$""",
+                        """^(?:pe\s+|par\s+|me\s+|mein\s+|पे\s+|पर\s+|में\s+|एक\s+)?(?:(?:message|msg|text|kuch|something|मैसेज|संदेश|कुछ)\s+)?(?:bhejo|bhej\s+do|bhej\s+dena|bhejna\s+hai|send\s+karo|send|karo|kar\s+do|kardo|karna\s+hai|भेजो|भेज\s+दो|करना\s+है)\s*|\s*(?:bhejo|bhej\s+do|bhej\s+dena|send\s+karo|send|karo|kar\s+do|kardo|भेजो|भेज\s+दो|कर\s+दो)$""",
                         RegexOption.IGNORE_CASE
                     )
                     var afterVerb = afterKo.replace(verbStripRegex, "").trim()

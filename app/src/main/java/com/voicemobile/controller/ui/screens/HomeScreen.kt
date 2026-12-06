@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CalendarToday
@@ -34,7 +35,6 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Sms
-import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -239,7 +239,7 @@ fun HomeScreen(
                             )
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.VolumeOff,
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
                                 contentDescription = "Interrupt speech",
                                 modifier = Modifier.size(16.dp)
                             )

@@ -573,10 +573,10 @@ object VoiceCommandParser {
     }
 
     private fun parseScroll(text: String): VoiceCommand.Scroll? {
-        val hasScrollVerb = containsAnyWord(
-            text,
-            "scroll", "swipe", "slide", "move", "page", "jao", "karo", "स्क्रॉल", "स्वाइप", "जाओ", "करो"
-        )
+        val tokens = text.split(' ').filter { it.isNotEmpty() }.toSet()
+        val hasScrollVerb = tokens.any {
+            it in setOf("scroll", "swipe", "slide", "move", "page", "jao", "karo", "स्क्रॉल", "स्वाइप", "जाओ", "करो")
+        }
         if (!hasScrollVerb && text !in setOf(
                 "up", "down", "left", "right", "upar", "niche", "neeche", "ऊपर", "नीचे"
             )
@@ -585,13 +585,13 @@ object VoiceCommandParser {
         }
 
         return when {
-            containsAnyWord(text, "down", "niche", "neeche", "नीचे") ->
+            tokens.any { it in setOf("down", "niche", "neeche", "नीचे") } ->
                 VoiceCommand.Scroll(ScrollDirection.DOWN)
-            containsAnyWord(text, "up", "upar", "ऊपर") ->
+            tokens.any { it in setOf("up", "upar", "ऊपर") } ->
                 VoiceCommand.Scroll(ScrollDirection.UP)
-            containsAnyWord(text, "left", "baaye", "baye", "baayein", "बाएं", "बाएँ") ->
+            tokens.any { it in setOf("left", "baaye", "baye", "baayein", "बाएं", "बाएँ") } ->
                 VoiceCommand.Scroll(ScrollDirection.LEFT)
-            containsAnyWord(text, "right", "daaye", "daye", "daayein", "दाएं", "दाएँ") ->
+            tokens.any { it in setOf("right", "daaye", "daye", "daayein", "दाएं", "दाएँ") } ->
                 VoiceCommand.Scroll(ScrollDirection.RIGHT)
             else -> null
         }

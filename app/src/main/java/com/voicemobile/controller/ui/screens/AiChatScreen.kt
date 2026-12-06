@@ -31,13 +31,13 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilledIconButton
@@ -226,7 +226,7 @@ fun AiChatScreen(
                     if (isSpeaking) {
                         IconButton(onClick = onStopSpeaking, modifier = Modifier.size(34.dp)) {
                             Icon(
-                                imageVector = Icons.Rounded.VolumeOff,
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
                                 contentDescription = "Interrupt speech",
                                 tint = StatusRed
                             )
