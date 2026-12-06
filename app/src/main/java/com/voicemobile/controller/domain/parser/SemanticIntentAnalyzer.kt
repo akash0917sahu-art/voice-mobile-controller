@@ -1113,6 +1113,15 @@ object SemanticIntentAnalyzer {
         norm: String,
         lastContactName: String?
     ): VoiceCommand.SendWhatsAppMessage? {
+        // Explicit "<pronoun> bolo <message>" e.g. "Usko bolo main baad mein baat karunga"
+        Regex("""^(usko|usse|unko|unhe|use|उसको|उससे|उनको|उन्हें|उसे)\s+(?:bolo|bol\s+do|keh\s+do|बोलो|कह\s+दो)\s+(.+)$""", RegexOption.IGNORE_CASE)
+            .find(raw.trim().trimEnd('.', '।'))?.let { m ->
+                val body = m.groupValues[2].trim()
+                if (!lastContactName.isNullOrBlank() && body.isNotBlank() && body.lowercase(Locale.ROOT) !in placeholderBodies) {
+                    return VoiceCommand.SendWhatsAppMessage(lastContactName, body)
+                }
+            }
+
         // Explicit "<recipient> ko bolo <message>" / "Papa ko bolo main ghar aa raha hoon"
         Regex("""^(?:mere\s+|meri\s+|mera\s+|my\s+)?(.+?)\s+(?:ko|को)\s+(?:bolo|bol\s+do|keh\s+do|बोलो|कह\s+दो)\s+(.+)$""", RegexOption.IGNORE_CASE)
             .find(raw.trim().trimEnd('.', '।'))?.let { m ->

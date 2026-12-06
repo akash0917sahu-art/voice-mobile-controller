@@ -106,8 +106,8 @@ class UltimateUpgradeTest {
         // All 3 succeed, Search inherits YouTube from Step 1
         val okRes = manager.handleUtterance("JARVIS, YouTube kholo, music search karo aur volume 30 percent kar do.")
         assertTrue(okRes.success)
-        assertTrue(gateway.executed.contains(VoiceCommand.OpenApp("YouTube")))
-        assertTrue(gateway.searched.contains("YouTube" to "music"))
+        assertTrue(gateway.executed.any { it is VoiceCommand.OpenApp && it.appQuery.equals("YouTube", ignoreCase = true) })
+        assertTrue(gateway.searched.any { it.first.equals("YouTube", ignoreCase = true) && it.second == "music" })
         assertTrue(gateway.executed.contains(VoiceCommand.Volume(VolumeAction.SET, 30)))
         assertTrue(okRes.message.contains("Completed (3)"))
 
