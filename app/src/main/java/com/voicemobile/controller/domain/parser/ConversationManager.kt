@@ -219,7 +219,7 @@ class ConversationManager(
                 val bodyText = when (command) {
                     is VoiceCommand.TypeText -> command.text
                     else -> rawTrimmed
-                }.trim()
+                }.trim().trimEnd('.', '।').trim()
 
                 if (bodyText.isNotEmpty()) {
                     _state.value = ConversationState.AwaitingSendConfirmation(

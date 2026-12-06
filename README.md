@@ -4,20 +4,23 @@ A production-structured Android Studio (Kotlin + Jetpack Compose Material 3) mul
 
 ## Key Capabilities
 
+- **AI Brain 12-Stage Pipeline (`ConversationManager` + `SemanticIntentAnalyzer` + `HttpLlmIntentClassifier`)**:
+  - `Voice Input → Speech Recognition → Language Detection → Context Analysis → Intent Detection → Entity Extraction → Missing Information Detection → Action Planning → Permission Check → Execution → Result Verification → Voice Response`.
+  - Runs fast **Local Semantic NLU** offline with phonetic/STT correction (`wattsapp` → `whatsapp`, `utube` → `youtube`, etc.), plus optional **Gemini AI LLM** fallback in Settings.
 - **3-Language Support & Auto-Detection (`LanguageDetector`)**:
-  - Automatically detects **Hindi**, **English**, or **Hinglish** from your utterance and responds in the same language (with optional override in Settings).
+  - Understands Hindi, English, Hinglish, Romanized Hindi, mixed sentences, and casual everyday phrasings; automatically responds in the user's detected language.
 - **Natural Human-Like TTS (`TtsFeedbackManager`)**:
   - Selects high-quality `hi-IN` / `en-IN` / `en-US` voices per response language, avoids consecutive duplicate announcements, and supports **adjustable Voice Speed (`0.75x`–`1.5x`) and Voice Volume (`20%`–`100%`)** in Settings.
   - Automatically pauses speech recognition while speaking so JARVIS never triggers on its own voice.
-- **Smart Action Announcements, Context Memory & Honest Status (`ConversationManager`)**:
-  - Announces actions before executing (e.g., `"जी सर, सूरज भाई की WhatsApp चैट खोल रहा हूँ।"`).
-  - Multi-turn WhatsApp messaging: remembers the active contact across turns (`"Suraj bhai ko message karo"` → `"Main ghar aa raha hoon"` → `"Haan bhej do"`), drafts into WhatsApp, asks confirmation, clicks Send via Accessibility, and **verifies the draft cleared** before confirming delivery.
-  - Smart Calling (`ContactResolver` + `CallStateMonitor`): resolves contacts (including relations like `Papa`, `Mummy`, `brother`, and honorifics like `bhai`), asks confirmation before placing `ACTION_CALL`, monitors real `TelephonyManager` state (`IDLE` / `RINGING` / `OFFHOOK`), and never claims the recipient answered unless confirmed.
-  - Live **Weather** (Open-Meteo HTTPS API with real `ConnectivityManager` check) and **Time** queries.
-- **Accessibility Control Engine (`VoiceAccessibilityService`)**:
-  - Global navigation (`Back`, `Home`, `Recents`, `Notifications`, `Quick Settings`, API 28+ `Lock Screen` & `Screenshot`), UI element tap by spoken text/description, `UP`/`DOWN`/`LEFT`/`RIGHT` scrolling, text input, and WhatsApp draft/send verification.
-- **Device Actions (`DeviceActionExecutor`)**:
-  - Launch installed apps (including Hindi Devanagari transliterations), media volume/mute via `AudioManager`, camera flashlight via `CameraManager`, System Settings shortcuts, and an optional **disabled-by-default** Root (`su`) / Shizuku (`rish`) bridge.
+- **Smart WhatsApp, Duplicate Contacts & Context Memory**:
+  - Multi-turn context memory: remembers pending recipient, pending message body, and confirmation state (`Haan`, `Yes`, `Bhej do`, `Nahi`, `Cancel karo`, `Ruko`).
+  - Handles **duplicate contacts** cleanly by asking the user which contact to pick (`1`, `2`, or full name).
+  - Requires confirmation before opening WhatsApp/sending, and never claims a message was sent unless Accessibility verifies the composer cleared.
+  - Preserves pending conversation context on misunderstandings and asks a short clarification question.
+- **Universal App Control & Honest Status (`DeviceActionExecutor` + `VoiceAccessibilityService`)**:
+  - Open/close supported apps, search inside apps (`"YouTube pe lofi search karo"`), check real **Battery** (`BatteryManager`), **Contacts**, **Live Weather** (`Open-Meteo`), **Time**, **Smart Calling** (`CallStateMonitor`), global navigation, UI tap/scroll/type, volume, torch, and Settings shortcuts.
+- **Command Learning (`CommandAliasStore`)**:
+  - Teach JARVIS custom phrases in Settings mapped only to safe allowlisted built-in actions.
 
 ---
 

@@ -297,6 +297,9 @@ object VoiceCommandParser {
     }
 
     private fun parseWeather(text: String): VoiceCommand.GetWeather? {
+        if (containsAnyWord(text, "search", "dhundo", "dhundho", "find", "खोजो", "सर्च")) {
+            return null
+        }
         val hasWeatherWord = containsAnyWord(text, "weather", "mausam", "मौसम", "temperature")
         if (!hasWeatherWord) return null
 
