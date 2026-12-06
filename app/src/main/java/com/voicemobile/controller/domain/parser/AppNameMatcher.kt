@@ -120,7 +120,7 @@ object AppNameMatcher {
     private fun normalize(text: String): String {
         return text
             .lowercase(Locale.ROOT)
-            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+            .replace(Regex("""[^\p{L}\p{M}\p{N}\s]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
     }

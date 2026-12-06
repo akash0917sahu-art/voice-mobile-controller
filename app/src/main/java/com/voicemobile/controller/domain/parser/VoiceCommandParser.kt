@@ -56,27 +56,27 @@ object VoiceCommandParser {
             return VoiceCommand.Help
         }
 
-        // 4. Conversational Messaging & Calling (before generic OpenApp/Settings)
+        // 4. Global navigation & system actions (before CallContact so "phone lock karo" isn't treated as calling)
+        parseNavigation(normalized)?.let { return it }
+
+        // 5. Conversational Messaging & Calling (before generic OpenApp/Settings)
         parseSendMessage(rawTrimmed, normalized)?.let { return it }
         parseCallContact(normalized)?.let { return it }
 
-        // 5. Weather & Time queries
+        // 6. Weather & Time queries
         parseWeather(normalized)?.let { return it }
         if (isTimeCommand(normalized)) {
             return VoiceCommand.GetTime
         }
 
-        // 6. Torch / Flashlight
+        // 7. Torch / Flashlight
         parseTorch(normalized)?.let { return it }
 
-        // 7. Volume controls
+        // 8. Volume controls
         parseVolume(normalized)?.let { return it }
 
-        // 8. Settings intents (before OpenApp so "wifi settings kholo" maps to Settings)
+        // 9. Settings intents (before OpenApp so "wifi settings kholo" maps to Settings)
         parseSettings(normalized)?.let { return it }
-
-        // 9. Global navigation & system actions
-        parseNavigation(normalized)?.let { return it }
 
         // 10. Scrolling
         parseScroll(normalized)?.let { return it }
@@ -168,22 +168,34 @@ object VoiceCommandParser {
     }
 
     private fun isConfirmCommand(text: String): Boolean {
-        return text in setOf(
+        val confirmPhrases = setOf(
             "yes", "yeah", "yep", "yup", "sure", "ok", "okay", "confirm", "approved",
             "send", "send it", "do it", "place call", "call now", "go ahead",
             "haan", "ha", "haanji", "haanjee", "bhej do", "bhejo", "bhej", "kar do",
             "laga do", "lagao", "thik hai", "theek hai", "sahi hai",
             "हाँ", "हां", "भेज दो", "भेजो", "कर दो", "लगा दो", "ठीक है"
         )
+        if (text in confirmPhrases) return true
+        val withoutPrefix = text.replace(
+            Regex("""^(?:yes|yeah|ok|okay|sure|haan|ha|haanji|हाँ|हां|ठीक\s+है)\s+"""),
+            ""
+        ).trim()
+        return withoutPrefix in confirmPhrases
     }
 
     private fun isCancelCommand(text: String): Boolean {
-        return text in setOf(
+        val cancelPhrases = setOf(
             "no", "nope", "nah", "cancel", "abort", "never mind", "nevermind",
             "dont send", "don't send", "do not send", "stop it",
             "nahi", "nahin", "mat bhejo", "mat karo", "cancel karo", "rehne do", "rahne do",
             "नहीं", "मत भेजो", "मत करो", "रद्द करो", "कैंसल", "रहने दो"
         )
+        if (text in cancelPhrases) return true
+        val withoutPrefix = text.replace(
+            Regex("""^(?:no|nope|nahi|nahin|नहीं)\s+"""),
+            ""
+        ).trim()
+        return withoutPrefix in cancelPhrases
     }
 
     private fun parseSendMessage(raw: String, normalized: String): VoiceCommand.SendWhatsAppMessage? {

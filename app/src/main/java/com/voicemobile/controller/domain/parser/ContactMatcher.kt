@@ -129,7 +129,7 @@ object ContactMatcher {
     private fun normalize(input: String): String {
         return input
             .lowercase(Locale.ROOT)
-            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+            .replace(Regex("""[^\p{L}\p{M}\p{N}\s]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()
     }

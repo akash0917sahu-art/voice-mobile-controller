@@ -13,11 +13,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -206,9 +206,9 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                     IconButton(onClick = { viewModel.setTtsEnabled(!settings.ttsEnabled) }) {
                         Icon(
                             imageVector = if (settings.ttsEnabled) {
-                                Icons.Rounded.VolumeUp
+                                Icons.AutoMirrored.Rounded.VolumeUp
                             } else {
-                                Icons.Rounded.VolumeOff
+                                Icons.AutoMirrored.Rounded.VolumeOff
                             },
                             contentDescription = "Toggle voice feedback"
                         )
