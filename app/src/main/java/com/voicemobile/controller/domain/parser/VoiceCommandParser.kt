@@ -536,11 +536,11 @@ object VoiceCommandParser {
                 return VoiceCommand.OpenSettings(SettingsSection.MOBILE_DATA)
             }
         }
-        if (text in setOf(
-                "settings", "open settings", "settings kholo", "kholo settings",
-                "settings mein jao", "settings me jao", "go to settings",
-                "सेटिंग्स", "सेटिंग्स खोलो", "सेटिंग्स में जाओ", "सेटिंग में जाओ"
-            )
+        if (mentionsSettings && (
+                mentionsOpen ||
+                    containsAnyWord(text, "jao", "जाओ", "chalo", "चलो", "chalao", "switch") ||
+                    text in setOf("settings", "setting", "सेटिंग्स", "सेटिंग")
+                )
         ) {
             return VoiceCommand.OpenSettings(SettingsSection.GENERAL)
         }
