@@ -288,13 +288,26 @@ class ConversationManager(
                 updateState(ConversationState.Idle)
                 return gateway.executeDeviceCommand(command, lang, privilegedMode)
             }
-            val candidateQuery = when (command) {
-                is VoiceCommand.SendWhatsAppMessage -> command.contactQuery
-                is VoiceCommand.OpenWhatsAppChat -> command.contactQuery
-                is VoiceCommand.CallContact -> command.contactQuery
-                is VoiceCommand.Unknown -> rawTrimmed
-                else -> ""
-            }.trim()
+            val matchesExpectedKind = when (currentState.actionKind) {
+                PendingActionKind.WHATSAPP_MESSAGE ->
+                    command is VoiceCommand.SendWhatsAppMessage ||
+                        command is VoiceCommand.OpenWhatsAppChat ||
+                        command is VoiceCommand.Unknown
+                PendingActionKind.PHONE_CALL ->
+                    command is VoiceCommand.CallContact ||
+                        command is VoiceCommand.Unknown
+            }
+            val candidateQuery = if (matchesExpectedKind) {
+                when (command) {
+                    is VoiceCommand.SendWhatsAppMessage -> command.contactQuery
+                    is VoiceCommand.OpenWhatsAppChat -> command.contactQuery
+                    is VoiceCommand.CallContact -> command.contactQuery
+                    is VoiceCommand.Unknown -> rawTrimmed
+                    else -> ""
+                }.trim()
+            } else {
+                ""
+            }
 
             if (candidateQuery.isNotEmpty()) {
                 return when (currentState.actionKind) {
@@ -686,6 +699,7 @@ class ConversationManager(
         }
         val contact = matches.first()
         lastContactName = contact.displayName
+        updateState(ConversationState.Idle)
         stages.add("Execution")
         val openRes = gateway.openWhatsAppChat(contact.phoneNumber, null)
         return if (openRes.success) {
