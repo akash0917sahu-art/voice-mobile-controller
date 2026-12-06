@@ -48,6 +48,26 @@ object SemanticIntentAnalyzer {
             return listOf(analyze(rawInput, conversationState, lastContactName, aliases))
         }
         val single = analyze(rawInput, conversationState, lastContactName, aliases)
+        val wakeStripped = TextNormalizer.stripWakeWord(rawInput)
+        // Handle "WhatsApp kholo aur Suraj bhai ko hello bolo" before assuming single-step WhatsApp message
+        val compoundAppPrefixRegex = Regex(
+            pattern = """^(.+?\s+(?:kholo|open(?:\s+karo)?|chalu\s+karo|chalao|launch(?:\s+karo)?|खोलो))\s+(?:and\s+then|aur\s+phir|aur\s+fir|और\s+फिर|then|phir|aur|and|और)\s+(.+)$""",
+            option = RegexOption.IGNORE_CASE
+        )
+        if (single.command is VoiceCommand.SendWhatsAppMessage) {
+            compoundAppPrefixRegex.find(wakeStripped)?.let { match ->
+                val firstPart = analyze(match.groupValues[1].trim(), ConversationState.Idle, lastContactName, aliases)
+                val secondPart = analyze(match.groupValues[2].trim(), ConversationState.Idle, lastContactName, aliases)
+                if (firstPart.command is VoiceCommand.OpenApp &&
+                    secondPart.command !is VoiceCommand.Unknown &&
+                    secondPart.command !is VoiceCommand.ChatReply &&
+                    secondPart.command !is VoiceCommand.WakeOnly
+                ) {
+                    return listOf(firstPart, secondPart)
+                }
+            }
+        }
+
         // Never split explicit TypeText / ComposeSMS / ComposeEmail / Voice Learn bodies
         if (single.command is VoiceCommand.TypeText ||
             single.command is VoiceCommand.LearnAlias ||
@@ -58,7 +78,6 @@ object SemanticIntentAnalyzer {
             return listOf(single)
         }
 
-        val wakeStripped = TextNormalizer.stripWakeWord(rawInput)
         val splitRegex = Regex(
             pattern = """(?:\s*,\s*|\s+(?:and\s+then|aur\s+phir|aur\s+fir|और\s+फिर|then|phir|aur|and|और)\s+)""",
             option = RegexOption.IGNORE_CASE

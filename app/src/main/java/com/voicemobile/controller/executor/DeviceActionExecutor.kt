@@ -664,21 +664,38 @@ class DeviceActionExecutor(
     }
 
     private fun launchApp(appQuery: String, lang: LanguageStyle): ActionResult {
+        val cleanQuery = appQuery.trim().lowercase(Locale.ROOT)
         val installedApps = queryLaunchableApps()
         val match = AppNameMatcher.findBestMatch(appQuery, installedApps)
-            ?: return ActionResult(
+        val fallbackPair = if (match == null) resolveDirectWellKnownApp(cleanQuery) else null
+
+        if (match == null && fallbackPair == null) {
+            // Special guaranteed system fallback for Settings
+            if (cleanQuery in setOf("settings", "setting", "सेटिंग्स", "सेटिंग", "phone settings")) {
+                return runSettingsIntent(Settings.ACTION_SETTINGS, "Settings", lang)
+            }
+            return ActionResult(
                 success = false,
                 message = "Could not find an installed app matching \"$appQuery\".",
                 spokenFeedback = JarvisResponses.appNotFound(appQuery, lang),
                 detectedLanguage = lang,
                 verifiedCompletion = false
             )
+        }
 
-        val launchIntent = packageManager.getLaunchIntentForPackage(match.packageName)
+        val targetPackage = match?.packageName ?: fallbackPair!!.first
+        val targetLabel = match?.label ?: fallbackPair!!.second
+
+        val launchIntent = packageManager.getLaunchIntentForPackage(targetPackage)
+            ?: if (targetPackage == "com.android.settings") {
+                Intent(Settings.ACTION_SETTINGS)
+            } else {
+                null
+            }
             ?: return ActionResult(
                 success = false,
-                message = "App \"${match.label}\" cannot be launched.",
-                spokenFeedback = JarvisResponses.appNotFound(match.label, lang),
+                message = "App \"$targetLabel\" cannot be launched.",
+                spokenFeedback = JarvisResponses.appNotFound(targetLabel, lang),
                 detectedLanguage = lang,
                 verifiedCompletion = false
             )
@@ -688,20 +705,44 @@ class DeviceActionExecutor(
             appContext.startActivity(launchIntent)
             ActionResult(
                 success = true,
-                message = "Opened ${match.label} (${match.packageName})",
-                spokenFeedback = JarvisResponses.openingApp(match.label, lang),
+                message = "Opened $targetLabel ($targetPackage)",
+                spokenFeedback = JarvisResponses.openingApp(targetLabel, lang),
                 detectedLanguage = lang,
                 verifiedCompletion = true
             )
         } catch (e: Exception) {
             ActionResult(
                 success = false,
-                message = "Failed to open ${match.label}: ${e.message}",
-                spokenFeedback = "Failed to open ${match.label}",
+                message = "Failed to open $targetLabel: ${e.message}",
+                spokenFeedback = when (lang) {
+                    LanguageStyle.HINDI -> "माफ़ कीजिए सर, $targetLabel नहीं खुल पाया। कृपया जाँच लें कि ऐप इंस्टॉल और सक्षम है।"
+                    LanguageStyle.HINGLISH -> "$targetLabel नहीं खुल पाया। Please check करें कि app install और enabled है।"
+                    LanguageStyle.ENGLISH -> "Could not open $targetLabel. Please check if the app is installed and enabled."
+                },
                 detectedLanguage = lang,
                 verifiedCompletion = false
             )
         }
+    }
+
+    private fun resolveDirectWellKnownApp(normalizedQuery: String): Pair<String, String>? {
+        val wellKnown = listOf(
+            listOf("whatsapp", "whats app", "watsapp", "व्हाट्सएप", "वाट्सएप") to ("com.whatsapp" to "WhatsApp"),
+            listOf("whatsapp business", "wa business") to ("com.whatsapp.w4b" to "WhatsApp Business"),
+            listOf("youtube", "utube", "यूट्यूब") to ("com.google.android.youtube" to "YouTube"),
+            listOf("chrome", "google chrome", "browser", "क्रोम") to ("com.android.chrome" to "Chrome"),
+            listOf("settings", "setting", "सेटिंग्स", "सेटिंग") to ("com.android.settings" to "Settings"),
+            listOf("maps", "google maps", "मैप्स") to ("com.google.android.apps.maps" to "Maps"),
+            listOf("camera", "कैमरा") to ("com.android.camera" to "Camera")
+        )
+        for ((aliases, pkgPair) in wellKnown) {
+            if (aliases.any { normalizedQuery == it || normalizedQuery.contains(it) }) {
+                if (isPackageInstalled(pkgPair.first)) {
+                    return pkgPair
+                }
+            }
+        }
+        return null
     }
 
     private fun isPackageInstalled(packageName: String): Boolean {

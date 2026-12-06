@@ -105,6 +105,7 @@ fun AiChatScreen(
     onStopSpeaking: () -> Unit,
     onClearMemory: () -> Unit,
     onSubmitTextCommand: (String) -> Unit,
+    onRetryLastCommand: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val jarvisColors = JarvisTheme.colors
@@ -247,11 +248,29 @@ fun AiChatScreen(
                 )
 
                 if (!listenerError.isNullOrBlank()) {
-                    Text(
-                        text = listenerError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = StatusRed
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = listenerError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusRed,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AssistChip(
+                            onClick = onRetryLastCommand,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Replay,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text("Retry") }
+                        )
+                    }
                 }
             }
         }
@@ -491,6 +510,19 @@ private fun ChatExchangeItem(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
+                if (!entry.success) {
+                    AssistChip(
+                        onClick = onReplay,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Replay,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = { Text("Retry Command") }
+                    )
+                }
             }
         }
     }

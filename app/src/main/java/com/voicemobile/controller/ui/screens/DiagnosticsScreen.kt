@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -29,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.voicemobile.controller.ui.CommandDebugSnapshot
 import com.voicemobile.controller.ui.DiagnosticActionType
 import com.voicemobile.controller.ui.DiagnosticItem
 import com.voicemobile.controller.ui.DiagnosticSeverity
@@ -43,8 +45,10 @@ import com.voicemobile.controller.ui.theme.StatusRed
 @Composable
 fun DiagnosticsScreen(
     snapshot: SystemDiagnosticsSnapshot,
+    debugSnapshot: CommandDebugSnapshot = CommandDebugSnapshot(),
     onBack: () -> Unit,
     onRefresh: () -> Unit,
+    onRetryLastCommand: () -> Unit = {},
     onExecuteFix: (DiagnosticActionType) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -112,6 +116,48 @@ fun DiagnosticsScreen(
                             dotColor = if (snapshot.issueCount == 0) StatusGreen else StatusAmber
                         )
                     }
+                }
+            }
+        }
+
+        // Developer Command Pipeline Debugger Card (no API keys or sensitive tokens)
+        item {
+            GlassCard(glowAccent = jarvisColors.cyanGlow, contentPadding = PaddingValues(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Developer Command Debugger",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = jarvisColors.cyanGlow
+                        )
+                        FilledTonalButton(
+                            onClick = onRetryLastCommand,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Replay,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Retry", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    DebugSnapshotRow("recognizedText", debugSnapshot.recognizedText.ifBlank { "(none yet)" })
+                    DebugSnapshotRow("detectedLanguage", debugSnapshot.detectedLanguage)
+                    DebugSnapshotRow("detectedIntent", debugSnapshot.detectedIntent)
+                    DebugSnapshotRow("selectedApp", debugSnapshot.selectedApp)
+                    DebugSnapshotRow("selectedContact", debugSnapshot.selectedContact)
+                    DebugSnapshotRow("actionExecuted", debugSnapshot.actionExecuted)
+                    DebugSnapshotRow("executionResult", debugSnapshot.executionResult)
+                    DebugSnapshotRow("errorDetails", debugSnapshot.errorDetails)
+                    DebugSnapshotRow("aiStatus", debugSnapshot.aiStatus)
+                    DebugSnapshotRow("ttsStatus", debugSnapshot.ttsStatus)
                 }
             }
         }
@@ -206,5 +252,30 @@ private fun DiagnosticItemCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DebugSnapshotRow(
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "$label:",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = JarvisTheme.colors.electricAccent,
+            modifier = Modifier.width(126.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
     }
 }

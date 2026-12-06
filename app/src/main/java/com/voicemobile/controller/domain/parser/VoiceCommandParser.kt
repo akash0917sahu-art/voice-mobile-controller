@@ -653,8 +653,8 @@ object VoiceCommandParser {
         }
 
         val suffixPatterns = listOf(
-            Regex("""^(.+?)\s+(?:app\s+)?(?:kholo|open\s+karo|launch\s+karo|chalu\s+karo|chalao)$"""),
-            Regex("""^(.+?)\s+(?:ऐप\s+)?(?:खोलो|ओपन\s+करो|चालू\s+करो|चलाओ)$""")
+            Regex("""^(.+?)\s+(?:(?:app|ऐप)\s+)?(?:(?:ko|को)\s+)?(?:kholo|open\s+karo|launch\s+karo|start\s+karo|chalu\s+karo|chalao)$"""),
+            Regex("""^(.+?)\s+(?:(?:app|ऐप)\s+)?(?:(?:ko|को)\s+)?(?:खोलो|ओपन\s+करो|लॉन्च\s+करो|स्टार्ट\s+करो|चालू\s+करो|चलाओ)$""")
         )
         for (pattern in suffixPatterns) {
             pattern.find(text)?.let { match ->
@@ -669,7 +669,7 @@ object VoiceCommandParser {
     private fun cleanTarget(raw: String): String {
         return raw
             .replace(Regex("""^(the|a|an)\s+"""), "")
-            .replace(Regex("""\s+(button|icon|option|tab|app)$"""), "")
+            .replace(Regex("""\s+(button|icon|option|tab|app|ऐप|ko|को)$"""), "")
             .trim()
     }
 

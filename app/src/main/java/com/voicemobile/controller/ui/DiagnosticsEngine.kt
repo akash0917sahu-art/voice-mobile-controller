@@ -38,6 +38,23 @@ data class SystemDiagnosticsSnapshot(
     val onlineModeAvailable: Boolean = false
 )
 
+/**
+ * Live 10-field developer command pipeline debugger snapshot.
+ * Never exposes API keys or private message tokens unnecessarily.
+ */
+data class CommandDebugSnapshot(
+    val recognizedText: String = "",
+    val detectedLanguage: String = "HINGLISH",
+    val detectedIntent: String = "Idle",
+    val selectedApp: String = "—",
+    val selectedContact: String = "—",
+    val actionExecuted: String = "—",
+    val executionResult: String = "Waiting for command...",
+    val errorDetails: String = "None",
+    val aiStatus: String = "Local NLU Ready",
+    val ttsStatus: String = "Initializing TTS..."
+)
+
 object DiagnosticsBuilder {
 
     fun build(

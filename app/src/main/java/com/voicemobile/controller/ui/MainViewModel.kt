@@ -95,6 +95,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var lastVoiceTranscript: String = ""
     private var lastVoiceTranscriptAtMillis: Long = 0L
+    private var lastRetryableCommand: String = ""
 
     private lateinit var voiceListener: VoiceListenerManager
     private lateinit var ttsManager: TtsFeedbackManager
@@ -120,6 +121,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _diagnostics = MutableStateFlow(SystemDiagnosticsSnapshot())
     val diagnostics: StateFlow<SystemDiagnosticsSnapshot> = _diagnostics.asStateFlow()
 
+    private val _debugSnapshot = MutableStateFlow(CommandDebugSnapshot())
+    val debugSnapshot: StateFlow<CommandDebugSnapshot> = _debugSnapshot.asStateFlow()
+
     private val _lastParsedSummary = MutableStateFlow<String?>(null)
     val lastParsedSummary: StateFlow<String?> = _lastParsedSummary.asStateFlow()
 
@@ -143,6 +147,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val rmsDb: StateFlow<Float>
     val listenerError: StateFlow<String?>
     val isSpeaking: StateFlow<Boolean>
+    val ttsStatus: StateFlow<String>
     val availableTtsVoices: StateFlow<List<TtsVoiceOption>>
 
     init {
@@ -162,6 +167,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             context = appContext,
             onTranscriptFinalized = { transcript ->
                 processCommand(transcript, fromVoiceInput = true)
+            },
+            onEmptyOrFailed = { errorMsg ->
+                handleEmptyOrFailedVoice(errorMsg)
             }
         )
 
@@ -170,7 +178,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         rmsDb = voiceListener.rmsDb
         listenerError = voiceListener.errorMessage
         isSpeaking = ttsManager.isSpeaking
+        ttsStatus = ttsManager.ttsStatus
         availableTtsVoices = ttsManager.availableVoices
+
+        viewModelScope.launch {
+            ttsManager.ttsStatus.collectLatest { status ->
+                _debugSnapshot.value = _debugSnapshot.value.copy(ttsStatus = status)
+            }
+        }
 
         val initialSettings = settings.value
         voiceListener.setLanguage(initialSettings.language)
@@ -486,9 +501,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         rebuildDiagnostics()
     }
 
+    private fun currentAiStatusLabel(): String {
+        val currentSettings = settings.value
+        val diag = aiDiagnostics.value
+        return when {
+            currentSettings.aiApiKey.isBlank() || currentSettings.aiProvider == AiProvider.LOCAL_ONLY ->
+                "Offline Local NLU + Knowledge Ready"
+            diag.lastErrorMessage != null ->
+                "Local Fallback (${diag.lastErrorMessage})"
+            else ->
+                "${currentSettings.aiProvider.name} Ready (${currentSettings.aiModel})"
+        }
+    }
+
+    private fun handleEmptyOrFailedVoice(errorMessage: String) {
+        val lang = settings.value.language.fixedResponseLanguage ?: LanguageStyle.HINGLISH
+        val partial = partialTranscript.value.trim()
+        _lastParsedSummary.value = "Voice input failed"
+        _debugSnapshot.value = CommandDebugSnapshot(
+            recognizedText = partial.ifBlank { "(empty speech)" },
+            detectedLanguage = lang.name,
+            detectedIntent = "VoiceRecognitionFailed",
+            selectedApp = "—",
+            selectedContact = "—",
+            actionExecuted = "SpeechToText",
+            executionResult = "FAILED",
+            errorDetails = errorMessage,
+            aiStatus = currentAiStatusLabel(),
+            ttsStatus = ttsManager.ttsStatus.value
+        )
+
+        val entry = CommandLogEntry(
+            id = logIdCounter.getAndIncrement(),
+            timestampMillis = System.currentTimeMillis(),
+            rawTranscript = partial.ifBlank { "[Mic Input Failed / Empty]" },
+            parsedSummary = "Voice Input • [${lang.name.lowercase()}]",
+            success = false,
+            resultMessage = errorMessage,
+            verified = false
+        )
+        val updatedLogs = (listOf(entry) + _logs.value).take(60)
+        _logs.value = updatedLogs
+        preferences.saveHistoryIfAllowed(updatedLogs)
+        rebuildDiagnostics()
+
+        if (settings.value.ttsEnabled) {
+            ttsManager.speak(errorMessage, lang, queueAdd = false)
+        }
+    }
+
+    fun retryLastCommand() {
+        val cmd = lastRetryableCommand.trim()
+        if (cmd.isNotEmpty()) {
+            processCommand(cmd, fromVoiceInput = false)
+        } else {
+            toggleListening()
+        }
+    }
+
     fun processCommand(rawInput: String, fromVoiceInput: Boolean = false) {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
+        lastRetryableCommand = trimmed
 
         // Phase 15: Prevent duplicate voice transcripts within 1200ms window
         if (fromVoiceInput) {
@@ -551,6 +625,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "${VoiceCommandParser.describe(VoiceCommand.Unknown(trimmed))} • [${result.detectedLanguage.name.lowercase()}]"
                 }
                 _lastParsedSummary.value = summary
+
+                _debugSnapshot.value = CommandDebugSnapshot(
+                    recognizedText = trimmed,
+                    detectedLanguage = result.detectedLanguage.name,
+                    detectedIntent = trace?.entities?.intentName ?: "Unknown",
+                    selectedApp = trace?.entities?.application ?: "—",
+                    selectedContact = trace?.entities?.contactName ?: "—",
+                    actionExecuted = trace?.entities?.action ?: "—",
+                    executionResult = if (result.success) {
+                        "SUCCESS: ${result.message}"
+                    } else {
+                        "FAILED: ${result.message}"
+                    },
+                    errorDetails = if (result.success) "None" else result.message,
+                    aiStatus = currentAiStatusLabel(),
+                    ttsStatus = ttsManager.ttsStatus.value
+                )
 
                 val entry = CommandLogEntry(
                     id = logIdCounter.getAndIncrement(),

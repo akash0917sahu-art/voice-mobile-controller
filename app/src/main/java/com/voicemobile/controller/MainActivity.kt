@@ -124,6 +124,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
     val permissions by viewModel.permissions.collectAsState()
     val connectedApps by viewModel.connectedApps.collectAsState()
     val diagnostics by viewModel.diagnostics.collectAsState()
+    val debugSnapshot by viewModel.debugSnapshot.collectAsState()
     val aiDiagnostics by viewModel.aiDiagnostics.collectAsState()
     val listenerState by viewModel.listenerState.collectAsState()
     val isThinking by viewModel.isThinking.collectAsState()
@@ -509,8 +510,10 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
 
                     102 -> DiagnosticsScreen(
                         snapshot = diagnostics,
+                        debugSnapshot = debugSnapshot,
                         onBack = { subScreen = 0 },
                         onRefresh = viewModel::refreshPermissions,
+                        onRetryLastCommand = viewModel::retryLastCommand,
                         onExecuteFix = { actionType ->
                             when (actionType) {
                                 DiagnosticActionType.REQUEST_MIC ->
@@ -591,7 +594,8 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                         onToggleListening = requestMicAndListen,
                         onStopSpeaking = viewModel::stopSpeaking,
                         onClearMemory = viewModel::clearMemory,
-                        onSubmitTextCommand = { viewModel.processCommand(it) }
+                        onSubmitTextCommand = { viewModel.processCommand(it) },
+                        onRetryLastCommand = viewModel::retryLastCommand
                     )
 
                     2 -> CommandsGuideScreen(
