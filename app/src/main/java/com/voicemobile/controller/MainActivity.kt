@@ -207,23 +207,6 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
         )
     }
 
-    LaunchedEffect(permissionRequestNeeded) {
-        when (permissionRequestNeeded) {
-            "READ_CONTACTS", "CALL_PHONE" -> {
-                requestContactsAndCall()
-                viewModel.consumePermissionRequest()
-            }
-            "ACCESSIBILITY_SETTINGS" -> {
-                openAccessibilitySettings()
-                viewModel.consumePermissionRequest()
-            }
-            "OVERLAY_SETTINGS" -> {
-                openOverlaySettings()
-                viewModel.consumePermissionRequest()
-            }
-        }
-    }
-
     val handleContinuousToggle: (Boolean) -> Unit = { enabled ->
         if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissions.hasNotificationPermission) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -268,6 +251,23 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
             Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
+    }
+
+    LaunchedEffect(permissionRequestNeeded) {
+        when (permissionRequestNeeded) {
+            "READ_CONTACTS", "CALL_PHONE" -> {
+                requestContactsAndCall()
+                viewModel.consumePermissionRequest()
+            }
+            "ACCESSIBILITY_SETTINGS" -> {
+                openAccessibilitySettings()
+                viewModel.consumePermissionRequest()
+            }
+            "OVERLAY_SETTINGS" -> {
+                openOverlaySettings()
+                viewModel.consumePermissionRequest()
+            }
+        }
     }
 
     val cycleThemeMode: () -> Unit = {

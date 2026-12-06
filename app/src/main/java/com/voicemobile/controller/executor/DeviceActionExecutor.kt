@@ -90,7 +90,7 @@ class DeviceActionExecutor(
     override fun hasCallPermission(): Boolean =
         ContextCompat.checkSelfPermission(appContext, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
 
-    override fun isAccessibilityEnabled(): Boolean = AccessibilityBridge.isConnected()
+    override fun isAccessibilityEnabled(): Boolean = AccessibilityBridge.getService() != null
 
     private fun isProcessInForeground(): Boolean {
         return try {
