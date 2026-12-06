@@ -28,7 +28,8 @@ object DevanagariTransliterator {
         'प' to "p", 'फ' to "ph", 'ब' to "b", 'भ' to "bh", 'म' to "m",
         'य' to "y", 'र' to "r", 'ल' to "l", 'व' to "v",
         'श' to "sh", 'ष' to "sh", 'स' to "s", 'ह' to "h",
-        'क़' to "q", 'ख़' to "kh", 'ग़' to "gh", 'ज़' to "z", 'ड़' to "r", 'ढ़' to "rh", 'फ़' to "f"
+        '\u0958' to "q", '\u0959' to "kh", '\u095A' to "gh", '\u095B' to "z",
+        '\u095C' to "r", '\u095D' to "rh", '\u095E' to "f"
     )
 
     private val devanagariRegex = Regex("""[\u0900-\u097F]""")
@@ -38,15 +39,15 @@ object DevanagariTransliterator {
     fun transliterate(input: String): String {
         if (!containsDevanagari(input)) return input
 
-        // Normalize nukta combinations first
+        // Normalize decomposed nukta combinations into single Unicode codepoints
         val normalized = input
-            .replace("क़", "क")
-            .replace("ख़", "ख")
-            .replace("ग़", "ग")
-            .replace("ज़", "ज")
-            .replace("ड़", "ड")
-            .replace("ढ़", "ढ")
-            .replace("फ़", "फ")
+            .replace("\u0915\u093C", "\u0958")
+            .replace("\u0916\u093C", "\u0959")
+            .replace("\u0917\u093C", "\u095A")
+            .replace("\u091C\u093C", "\u095B")
+            .replace("\u0921\u093C", "\u095C")
+            .replace("\u0922\u093C", "\u095D")
+            .replace("\u092B\u093C", "\u095E")
             .replace("क्ष", "ksh")
             .replace("त्र", "tr")
             .replace("ज्ञ", "gy")
