@@ -30,10 +30,14 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.FlashlightOn
+import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.RemoveRedEye
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -96,6 +100,8 @@ fun HomeScreen(
     callState: DeviceCallState,
     latestLog: CommandLogEntry?,
     totalLogsCount: Int,
+    openTasksCount: Int,
+    diagnosticIssueCount: Int,
     onToggleListening: () -> Unit,
     onStopSpeaking: () -> Unit,
     onContinuousToggle: (Boolean) -> Unit,
@@ -110,6 +116,8 @@ fun HomeScreen(
     onSubmitTextCommand: (String) -> Unit,
     onNavigateToChat: () -> Unit,
     onNavigateToHistory: () -> Unit,
+    onNavigateToMemory: () -> Unit,
+    onNavigateToDiagnostics: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val jarvisColors = JarvisTheme.colors
@@ -176,11 +184,18 @@ fun HomeScreen(
             command = "music play pause"
         ),
         QuickActionSpec(
-            title = "Weather",
-            subtitle = "Mausam report",
-            icon = Icons.Rounded.Cloud,
-            accent = jarvisColors.electricAccent,
-            command = "Mujhe weather batao"
+            title = "Read Screen",
+            subtitle = "Screen par kya hai?",
+            icon = Icons.Rounded.RemoveRedEye,
+            accent = JarvisIndigo,
+            command = "Screen par kya hai?"
+        ),
+        QuickActionSpec(
+            title = "Device Info",
+            subtitle = "RAM, Storage, OS",
+            icon = Icons.Rounded.PhoneAndroid,
+            accent = jarvisColors.cyanGlow,
+            command = "Device info batao"
         ),
         QuickActionSpec(
             title = "Flashlight",
@@ -188,6 +203,13 @@ fun HomeScreen(
             icon = Icons.Rounded.FlashlightOn,
             accent = StatusAmber,
             command = "torch jalao"
+        ),
+        QuickActionSpec(
+            title = "Weather",
+            subtitle = "Mausam report",
+            icon = Icons.Rounded.Cloud,
+            accent = jarvisColors.electricAccent,
+            command = "Mujhe weather batao"
         )
     )
 
@@ -380,6 +402,37 @@ fun HomeScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // Memory & Diagnostics Hub Cards
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                QuickActionGlassTile(
+                    action = QuickActionSpec(
+                        title = "Memory & Tasks",
+                        subtitle = "$openTasksCount active task(s)",
+                        icon = Icons.Rounded.Memory,
+                        accent = jarvisColors.cyanGlow,
+                        command = ""
+                    ),
+                    onClick = onNavigateToMemory,
+                    modifier = Modifier.weight(1f)
+                )
+                QuickActionGlassTile(
+                    action = QuickActionSpec(
+                        title = "Diagnostics HUD",
+                        subtitle = if (diagnosticIssueCount == 0) "All checks healthy" else "$diagnosticIssueCount attention item(s)",
+                        icon = Icons.Rounded.HealthAndSafety,
+                        accent = if (diagnosticIssueCount == 0) StatusGreen else StatusAmber,
+                        command = ""
+                    ),
+                    onClick = onNavigateToDiagnostics,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 

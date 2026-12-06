@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.voicemobile.controller.domain.model.ActionResult
+import com.voicemobile.controller.domain.model.LanguageStyle
 import com.voicemobile.controller.domain.model.NavigationTarget
 import com.voicemobile.controller.domain.model.ScrollDirection
 import java.util.Locale
@@ -92,6 +93,7 @@ class VoiceAccessibilityService : AccessibilityService() {
 
         var bestMatch: ScoredNode? = null
         for (root in roots) {
+            root.refresh()
             findBestMatchingNode(root, normalizedQuery)?.let { candidate ->
                 if (bestMatch == null || candidate.score > bestMatch!!.score) {
                     bestMatch = candidate
@@ -276,6 +278,92 @@ class VoiceAccessibilityService : AccessibilityService() {
 
     fun tapSearchTrigger(): Boolean {
         return tapElementByText("search").success || tapElementByText("खोजें").success
+    }
+
+    /**
+     * Privacy-safe on-demand screen inspector: collects visible non-password text,
+     * clickable button labels, and input count only when explicitly invoked by the user.
+     */
+    fun readScreenSummary(lang: LanguageStyle): ActionResult {
+        val roots = collectRootNodes()
+        if (roots.isEmpty()) {
+            val msg = when (lang) {
+                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "अभी स्क्रीन की सामग्री पढ़ी नहीं जा सकी सर।"
+                LanguageStyle.ENGLISH -> "Unable to read the current screen content right now, sir."
+            }
+            return ActionResult(false, msg, msg, lang, verifiedCompletion = false)
+        }
+
+        val currentPkg = getCurrentForegroundPackage()
+        val appName = currentPkg?.let { pkg ->
+            try {
+                val info = packageManager.getApplicationInfo(pkg, 0)
+                packageManager.getApplicationLabel(info).toString()
+            } catch (_: Exception) {
+                pkg.substringAfterLast('.')
+            }
+        } ?: "Unknown app"
+
+        val visibleTexts = linkedSetOf<String>()
+        val buttonLabels = linkedSetOf<String>()
+        var inputCount = 0
+
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 16 || !node.isVisibleToUser || node.isPassword) return
+            if (node.isEditable) inputCount++
+
+            val label = (node.text?.toString() ?: node.contentDescription?.toString())
+                ?.trim()
+                ?.takeIf { it.length in 2..64 }
+            if (label != null) {
+                if (node.isClickable || findClickableAncestor(node) != null) {
+                    if (buttonLabels.size < 6) buttonLabels.add(label)
+                } else {
+                    if (visibleTexts.size < 6) visibleTexts.add(label)
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                walk(child, depth + 1)
+            }
+        }
+
+        roots.forEach {
+            it.refresh()
+            walk(it, 0)
+        }
+
+        val textStr = visibleTexts.take(4).joinToString(", ")
+        val btnStr = buttonLabels.take(4).joinToString(", ")
+
+        val msg = when (lang) {
+            LanguageStyle.HINDI -> buildString {
+                append("सर, अभी $appName खुला है। ")
+                if (btnStr.isNotEmpty()) append("बटन: $btnStr। ")
+                if (textStr.isNotEmpty()) append("टेक्स्ट: $textStr। ")
+                if (inputCount > 0) append("$inputCount टाइप करने का बॉक्स उपलब्ध है।")
+            }.trim()
+            LanguageStyle.HINGLISH -> buildString {
+                append("सर, अभी $appName खुला है। ")
+                if (btnStr.isNotEmpty()) append("Buttons: $btnStr. ")
+                if (textStr.isNotEmpty()) append("Text: $textStr. ")
+                if (inputCount > 0) append("$inputCount editable box भी है।")
+            }.trim()
+            LanguageStyle.ENGLISH -> buildString {
+                append("Currently open app: $appName. ")
+                if (btnStr.isNotEmpty()) append("Visible buttons: $btnStr. ")
+                if (textStr.isNotEmpty()) append("Text: $textStr. ")
+                if (inputCount > 0) append("$inputCount text input field(s) present.")
+            }.trim()
+        }
+
+        return ActionResult(
+            success = true,
+            message = msg,
+            spokenFeedback = msg,
+            detectedLanguage = lang,
+            verifiedCompletion = true
+        )
     }
 
     fun enterSearchQuery(query: String): ActionResult {

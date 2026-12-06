@@ -19,6 +19,8 @@ import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Shield
@@ -57,6 +59,7 @@ import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.data.UserSettings
 import com.voicemobile.controller.domain.model.CommandAlias
 import com.voicemobile.controller.domain.model.SafeAliasTarget
+import com.voicemobile.controller.executor.AiDiagnostics
 import com.voicemobile.controller.ui.components.GlassCard
 import com.voicemobile.controller.ui.theme.JarvisIndigo
 import com.voicemobile.controller.ui.theme.JarvisTheme
@@ -71,6 +74,7 @@ fun SettingsScreen(
     settings: UserSettings,
     aliases: List<CommandAlias>,
     availableTtsVoices: List<TtsVoiceOption>,
+    aiDiagnostics: AiDiagnostics,
     aiTestStatus: String?,
     bridgeStatusMessage: String?,
     isRootBinaryPresent: Boolean,
@@ -79,6 +83,7 @@ fun SettingsScreen(
     onLanguageSelected: (VoiceLanguage) -> Unit,
     onTtsToggle: (Boolean) -> Unit,
     onTtsRateChange: (Float) -> Unit,
+    onTtsPitchChange: (Float) -> Unit,
     onTtsVolumeChange: (Float) -> Unit,
     onTtsVoiceSelected: (String?) -> Unit,
     onContinuousToggle: (Boolean) -> Unit,
@@ -90,6 +95,8 @@ fun SettingsScreen(
     onUpdateAlias: (String, String, SafeAliasTarget, String?) -> Unit,
     onRemoveAlias: (String) -> Unit,
     onClearMemory: () -> Unit,
+    onOpenMemoryScreen: () -> Unit,
+    onOpenDiagnosticsScreen: () -> Unit,
     onBridgeModeSelected: (PrivilegedBridgeMode) -> Unit,
     onTestBridge: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
@@ -271,6 +278,25 @@ fun SettingsScreen(
                             value = settings.ttsSpeechRate,
                             onValueChange = onTtsRateChange,
                             valueRange = 0.75f..1.5f
+                        )
+                    }
+
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Voice Pitch", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "${String.format(Locale.US, "%.2f", settings.ttsPitch)}x",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = jarvisColors.cyanGlow
+                            )
+                        }
+                        Slider(
+                            value = settings.ttsPitch,
+                            onValueChange = onTtsPitchChange,
+                            valueRange = 0.75f..1.35f
                         )
                     }
 
@@ -523,6 +549,45 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Medium,
                             color = jarvisColors.cyanGlow
                         )
+                    }
+                    Text(
+                        text = "AI Usage: ${aiDiagnostics.totalRequests} req • ${aiDiagnostics.successfulRequests} ok • Rate-limits: ${aiDiagnostics.rateLimitHits} • Timeouts: ${aiDiagnostics.timeoutHits}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Hubs for Personal Memory Screen & Self-Diagnostic Dashboard
+        item {
+            GlassCard(glowAccent = jarvisColors.cyanGlow) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Personal Memory & System Diagnostics",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onOpenMemoryScreen,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Memory, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Memory & Tasks")
+                        }
+                        FilledTonalButton(
+                            onClick = onOpenDiagnosticsScreen,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.HealthAndSafety, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Diagnostics")
+                        }
                     }
                 }
             }

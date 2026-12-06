@@ -18,7 +18,10 @@ sealed interface VoiceCommand {
 
     data class TypeText(val text: String) : VoiceCommand
 
-    data class Volume(val action: VolumeAction) : VoiceCommand
+    data class Volume(
+        val action: VolumeAction,
+        val levelPercent: Int? = null
+    ) : VoiceCommand
 
     data class Torch(val enabled: Boolean?) : VoiceCommand
 
@@ -38,9 +41,24 @@ sealed interface VoiceCommand {
         val messageText: String? = null
     ) : VoiceCommand
 
+    data class OpenWhatsAppChat(val contactQuery: String) : VoiceCommand
+
+    data class ComposeSms(
+        val contactQuery: String,
+        val messageText: String? = null
+    ) : VoiceCommand
+
+    data class ComposeEmail(
+        val recipientQuery: String,
+        val subject: String? = null,
+        val body: String? = null
+    ) : VoiceCommand
+
     data object OpenContacts : VoiceCommand
 
     data object GetBatteryStatus : VoiceCommand
+
+    data object GetDeviceInfo : VoiceCommand
 
     data class GetWeather(val cityQuery: String? = null) : VoiceCommand
 
@@ -64,13 +82,25 @@ sealed interface VoiceCommand {
         val triggerTimeMillis: Long? = null
     ) : VoiceCommand
 
+    data class ManageTask(
+        val action: TaskCommandAction,
+        val title: String? = null,
+        val repeatRule: TaskRepeatRule = TaskRepeatRule.NONE
+    ) : VoiceCommand
+
     data class NavigateMaps(val destination: String) : VoiceCommand
 
     data class ReadNotifications(val filterApp: String? = null) : VoiceCommand
 
+    data object ReadScreen : VoiceCommand
+
     data object ClearMemory : VoiceCommand
 
     data object WakeOnly : VoiceCommand
+
+    data object StopSpeaking : VoiceCommand
+
+    data object RepeatLastResponse : VoiceCommand
 
     data class ChatReply(val message: String) : VoiceCommand
 
@@ -115,7 +145,8 @@ enum class VolumeAction {
     DOWN,
     MUTE,
     UNMUTE,
-    MAX
+    MAX,
+    SET
 }
 
 enum class BrightnessAction {
@@ -141,5 +172,19 @@ enum class SettingsSection {
     DISPLAY,
     SOUND,
     APPS,
+    BATTERY_SAVER,
+    MOBILE_DATA,
     GENERAL
+}
+
+enum class TaskCommandAction {
+    ADD,
+    LIST,
+    COMPLETE
+}
+
+enum class TaskRepeatRule(val label: String) {
+    NONE("One-time"),
+    DAILY("Daily"),
+    WEEKLY("Weekly")
 }

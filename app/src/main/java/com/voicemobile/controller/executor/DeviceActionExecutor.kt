@@ -1,6 +1,7 @@
 package com.voicemobile.controller.executor
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -11,8 +12,10 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.StatFs
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.CalendarContract
@@ -120,6 +123,108 @@ class DeviceActionExecutor(
         }
         val items = NotificationBridge.recentNotifications.value
         return NotificationSummarizer.summarize(items, filterApp, lang)
+    }
+
+    override fun readCurrentScreen(lang: LanguageStyle): ActionResult {
+        val service = AccessibilityBridge.getService()
+            ?: return ActionResult(
+                success = false,
+                message = "Accessibility Service is required to read visible screen content.",
+                spokenFeedback = JarvisResponses.accessibilityPermissionNeeded(lang),
+                detectedLanguage = lang,
+                verifiedCompletion = false
+            )
+        return service.readScreenSummary(lang)
+    }
+
+    override fun getDeviceInfo(lang: LanguageStyle): ActionResult {
+        val model = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
+        val androidVer = "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
+
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(memInfo)
+        val availRamGb = String.format(Locale.US, "%.1f", memInfo.availMem / (1024.0 * 1024.0 * 1024.0))
+        val totalRamGb = String.format(Locale.US, "%.1f", memInfo.totalMem / (1024.0 * 1024.0 * 1024.0))
+
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val freeStorageGb = String.format(Locale.US, "%.1f", stat.availableBytes / (1024.0 * 1024.0 * 1024.0))
+
+        val spoken = when (lang) {
+            LanguageStyle.HINDI ->
+                "सर, आपका डिवाइस $model है, सिस्टम $androidVer है, $availRamGb GB खाली रैम और $freeStorageGb GB खाली स्टोरेज उपलब्ध है।"
+            LanguageStyle.HINGLISH ->
+                "सर, यह $model है ($androidVer)। अभी ${availRamGb}/${totalRamGb} GB RAM खाली है और $freeStorageGb GB storage उपलब्ध है।"
+            LanguageStyle.ENGLISH ->
+                "Device: $model running $androidVer. Available RAM: $availRamGb of $totalRamGb GB. Free internal storage: $freeStorageGb GB."
+        }
+        return ActionResult(
+            success = true,
+            message = "$model • $androidVer • RAM $availRamGb/$totalRamGb GB • Free $freeStorageGb GB",
+            spokenFeedback = spoken,
+            detectedLanguage = lang,
+            verifiedCompletion = true
+        )
+    }
+
+    override fun composeSms(
+        phoneNumber: String,
+        contactName: String,
+        message: String?,
+        lang: LanguageStyle
+    ): ActionResult {
+        val digits = ContactResolver.normalizeDigits(phoneNumber)
+        if (digits.isEmpty()) {
+            return ActionResult(false, "Invalid phone number for SMS.", detectedLanguage = lang, verifiedCompletion = false)
+        }
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(digits)}")).apply {
+            if (!message.isNullOrBlank()) {
+                putExtra("sms_body", message)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            appContext.startActivity(intent)
+            val msg = when (lang) {
+                LanguageStyle.HINDI -> "जी सर, $contactName के लिए SMS ऐप में ड्राफ्ट तैयार कर दिया है। कृपया Send दबाएँ।"
+                LanguageStyle.HINGLISH -> "जी सर, $contactName के लिए SMS app में message prefill कर दिया है। Send बटन दबाएँ।"
+                LanguageStyle.ENGLISH -> "Opened Messages draft for $contactName, sir. Tap Send in your messaging app."
+            }
+            ActionResult(true, "Opened SMS draft for $contactName", msg, lang, verifiedCompletion = true)
+        } catch (e: Exception) {
+            ActionResult(false, "Failed to open SMS app: ${e.message}", detectedLanguage = lang, verifiedCompletion = false)
+        }
+    }
+
+    override fun composeEmail(
+        recipient: String,
+        subject: String?,
+        body: String?,
+        lang: LanguageStyle
+    ): ActionResult {
+        val cleanRecipient = recipient.trim()
+        val emailList = if (cleanRecipient.contains("@")) arrayOf(cleanRecipient) else emptyArray()
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")).apply {
+            if (emailList.isNotEmpty()) putExtra(Intent.EXTRA_EMAIL, emailList)
+            if (!subject.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+            if (!body.isNullOrBlank()) putExtra(Intent.EXTRA_TEXT, body)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            appContext.startActivity(intent)
+            val msg = when (lang) {
+                LanguageStyle.HINDI -> "जी सर, ईमेल ड्राफ्ट तैयार करके आपका ईमेल ऐप खोल दिया है।"
+                LanguageStyle.HINGLISH -> "जी सर, email draft तैयार करके Gmail/Email app खोल दिया है।"
+                LanguageStyle.ENGLISH -> "Opened email composer draft, sir."
+            }
+            ActionResult(true, "Opened email composer draft", msg, lang, verifiedCompletion = true)
+        } catch (_: Exception) {
+            val err = when (lang) {
+                LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "इस डिवाइस पर कोई Email ऐप नहीं मिला सर।"
+                LanguageStyle.ENGLISH -> "No Email app is installed on this device, sir."
+            }
+            ActionResult(false, err, err, detectedLanguage = lang, verifiedCompletion = false)
+        }
     }
 
     override fun openWhatsAppChat(phoneNumber: String, draftText: String?): ActionResult {
@@ -475,7 +580,7 @@ class DeviceActionExecutor(
             is VoiceCommand.Scroll -> requireAccessibility(lang) { it.scroll(command.direction) }
             is VoiceCommand.TapTarget -> requireAccessibility(lang) { it.tapElementByText(command.targetText) }
             is VoiceCommand.TypeText -> requireAccessibility(lang) { it.typeText(command.text) }
-            is VoiceCommand.Volume -> adjustVolume(command.action, lang)
+            is VoiceCommand.Volume -> adjustVolume(command.action, command.levelPercent, lang)
             is VoiceCommand.Torch -> setTorch(command.enabled, lang)
             is VoiceCommand.OpenSettings -> openSettings(command.section, lang)
             VoiceCommand.GetDate -> getDateStatus(lang)
@@ -634,7 +739,11 @@ class DeviceActionExecutor(
         }.distinctBy { it.packageName }
     }
 
-    private fun adjustVolume(action: VolumeAction, lang: LanguageStyle): ActionResult {
+    private fun adjustVolume(
+        action: VolumeAction,
+        levelPercent: Int?,
+        lang: LanguageStyle
+    ): ActionResult {
         return try {
             when (action) {
                 VolumeAction.UP -> {
@@ -699,6 +808,22 @@ class DeviceActionExecutor(
                         LanguageStyle.ENGLISH -> "Volume set to maximum, sir."
                     }
                     ActionResult(true, "Volume set to maximum", spoken, detectedLanguage = lang)
+                }
+                VolumeAction.SET -> {
+                    val pct = (levelPercent ?: 50).coerceIn(0, 100)
+                    val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    val targetIdx = kotlin.math.round((pct / 100f) * max).toInt().coerceIn(0, max)
+                    audioManager.setStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        targetIdx,
+                        AudioManager.FLAG_SHOW_UI
+                    )
+                    val spoken = when (lang) {
+                        LanguageStyle.HINDI -> "जी सर, वॉल्यूम $pct प्रतिशत कर दिया है।"
+                        LanguageStyle.HINGLISH -> "जी सर, volume $pct% कर दिया है।"
+                        LanguageStyle.ENGLISH -> "Volume set to $pct%, sir."
+                    }
+                    ActionResult(true, "Volume set to $pct%", spoken, detectedLanguage = lang, verifiedCompletion = true)
                 }
             }
         } catch (_: SecurityException) {
@@ -785,6 +910,8 @@ class DeviceActionExecutor(
             SettingsSection.DISPLAY -> Settings.ACTION_DISPLAY_SETTINGS
             SettingsSection.SOUND -> Settings.ACTION_SOUND_SETTINGS
             SettingsSection.APPS -> Settings.ACTION_APPLICATION_SETTINGS
+            SettingsSection.BATTERY_SAVER -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            SettingsSection.MOBILE_DATA -> Settings.ACTION_DATA_ROAMING_SETTINGS
             SettingsSection.GENERAL -> Settings.ACTION_SETTINGS
         }
 

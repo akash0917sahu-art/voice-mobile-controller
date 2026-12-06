@@ -10,6 +10,7 @@ import com.voicemobile.controller.domain.model.JarvisResponses
 import com.voicemobile.controller.domain.model.LanguageStyle
 import com.voicemobile.controller.domain.model.PendingActionKind
 import com.voicemobile.controller.domain.model.PipelineTrace
+import com.voicemobile.controller.domain.model.TaskCommandAction
 import com.voicemobile.controller.domain.model.VoiceCommand
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +26,9 @@ import java.util.UUID
 class ConversationManager(
     private val gateway: AssistantGateway,
     private val aliasStore: CommandAliasStore? = null,
+    private val taskStore: TaskMemoryStore? = null,
     private val llmClient: IntentLlmClient? = null,
+    private val defaultCityProvider: () -> String? = { null },
     private val contextTtlMillis: Long = 120_000L,
     private val clock: () -> Long = { System.currentTimeMillis() }
 ) {
@@ -40,6 +43,7 @@ class ConversationManager(
 
     private var lastContactName: String? = null
     private var lastOpenedApp: String? = null
+    private var lastSpokenResponse: String? = null
     private var stateUpdatedAtMillis: Long = 0L
     private var awakeUntilMillis: Long = 0L
     private var unknownCounter = 0
@@ -53,6 +57,7 @@ class ConversationManager(
         _state.value = ConversationState.Idle
         lastContactName = null
         lastOpenedApp = null
+        lastSpokenResponse = null
         stateUpdatedAtMillis = 0L
         awakeUntilMillis = 0L
         unknownCounter = 0
@@ -138,14 +143,31 @@ class ConversationManager(
         )
 
         if (compoundSteps.size >= 2) {
-            stages.add("Compound Planning (${compoundSteps.size} steps)")
+            stages.add("Task Plan (${compoundSteps.size} steps)")
             stages.add("Execution")
-            val stepResults = mutableListOf<ActionResult>()
-            for (step in compoundSteps) {
+            val completedSummaries = mutableListOf<String>()
+            val incompleteSummaries = mutableListOf<String>()
+            val spokenParts = mutableListOf<String>()
+            var planOpenedApp: String? = null
+            var pausedForDialog = false
+
+            for ((idx, step) in compoundSteps.withIndex()) {
+                if (pausedForDialog) {
+                    val skippedLabel = VoiceCommandParser.describe(step.command)
+                    incompleteSummaries.add("Step ${idx + 1} ($skippedLabel): Paused pending confirmation")
+                    continue
+                }
+                val cmdForStep = when (val c = step.command) {
+                    is VoiceCommand.SearchInApp ->
+                        if (c.appQuery.isNullOrBlank() && !planOpenedApp.isNullOrBlank()) {
+                            c.copy(appQuery = planOpenedApp)
+                        } else c
+                    else -> c
+                }
                 val res = try {
                     routeCommand(
                         rawTrimmed = trimmed,
-                        command = step.command,
+                        command = cmdForStep,
                         currentState = _state.value,
                         lang = detectedLang,
                         privilegedMode = privilegedMode,
@@ -156,18 +178,34 @@ class ConversationManager(
                 } catch (e: Exception) {
                     ActionResult(false, e.message ?: "error", e.message ?: "error", detectedLang, false)
                 }
-                stepResults.add(res)
-                if (_state.value !is ConversationState.Idle || !res.success) {
-                    break
+                if (cmdForStep is VoiceCommand.OpenApp && res.success) {
+                    planOpenedApp = cmdForStep.appQuery
+                }
+                if (res.success) {
+                    completedSummaries.add("✓ ${res.message}")
+                } else {
+                    incompleteSummaries.add("✗ ${VoiceCommandParser.describe(cmdForStep)}: ${res.message}")
+                }
+                res.spokenFeedback.takeIf { it.isNotBlank() }?.let { spokenParts.add(it) }
+                if (_state.value !is ConversationState.Idle) {
+                    pausedForDialog = true
                 }
             }
             stages.add("Result Verification")
             stages.add("Voice Response")
-            val combinedMsg = stepResults.joinToString(" • ") { it.message }
-            val combinedSpoken = stepResults.mapNotNull { it.spokenFeedback.takeIf { s -> s.isNotBlank() } }.joinToString(" ")
-            val allOk = stepResults.all { it.success }
-            val allVerified = stepResults.all { it.verifiedCompletion }
-            val compoundResult = ActionResult(allOk, combinedMsg, combinedSpoken.ifBlank { combinedMsg }, detectedLang, allVerified)
+            val combinedMsg = buildString {
+                if (completedSummaries.isNotEmpty()) {
+                    append("Completed (${completedSummaries.size}): ${completedSummaries.joinToString("; ")}")
+                }
+                if (incompleteSummaries.isNotEmpty()) {
+                    if (isNotEmpty()) append(" | ")
+                    append("Incomplete (${incompleteSummaries.size}): ${incompleteSummaries.joinToString("; ")}")
+                }
+            }
+            val combinedSpoken = spokenParts.joinToString(" ").ifBlank { combinedMsg }
+            lastSpokenResponse = combinedSpoken
+            val allOk = incompleteSummaries.isEmpty()
+            val compoundResult = ActionResult(allOk, combinedMsg, combinedSpoken, detectedLang, allOk)
             recordTrace(trimmed, normalized, detectedLang, compoundSteps.last().entities, stages, compoundResult)
             return compoundResult
         }
@@ -217,6 +255,12 @@ class ConversationManager(
         stages.add("Result Verification")
         stages.add("Voice Response")
 
+        if (command !is VoiceCommand.RepeatLastResponse &&
+            command !is VoiceCommand.StopSpeaking &&
+            result.spokenFeedback.isNotBlank()
+        ) {
+            lastSpokenResponse = result.spokenFeedback
+        }
         recordTrace(trimmed, normalized, detectedLang, entities, stages, result)
         return result
     }
@@ -447,7 +491,9 @@ class ConversationManager(
                 stages.add("Permission Check")
                 stages.add("Execution")
                 onAnnounce(JarvisResponses.checkingWeather(lang), lang)
-                gateway.fetchWeather(command.cityQuery, lang)
+                val targetCity = command.cityQuery?.takeIf { it.isNotBlank() }
+                    ?: defaultCityProvider()?.takeIf { it.isNotBlank() }
+                gateway.fetchWeather(targetCity, lang)
             }
             VoiceCommand.GetTime -> {
                 stages.add("Execution")
@@ -488,6 +534,35 @@ class ConversationManager(
                 stages.add("Execution")
                 gateway.readNotifications(command.filterApp, lang)
             }
+            VoiceCommand.ReadScreen -> {
+                stages.add("Permission Check")
+                stages.add("Execution")
+                gateway.readCurrentScreen(lang)
+            }
+            VoiceCommand.GetDeviceInfo -> {
+                stages.add("Execution")
+                gateway.getDeviceInfo(lang)
+            }
+            is VoiceCommand.OpenWhatsAppChat -> handleOpenWhatsAppChatOnly(command, lang, stages, onPermissionRequired)
+            is VoiceCommand.ComposeSms -> handleComposeSms(command, lang, stages, onPermissionRequired)
+            is VoiceCommand.ComposeEmail -> {
+                stages.add("Execution")
+                gateway.composeEmail(command.recipientQuery, command.subject, command.body, lang)
+            }
+            is VoiceCommand.ManageTask -> handleManageTask(command, lang, stages)
+            VoiceCommand.StopSpeaking -> ActionResult(true, "Speech stopped.", "", lang, verifiedCompletion = true)
+            VoiceCommand.RepeatLastResponse -> {
+                val repeated = lastSpokenResponse
+                if (repeated.isNullOrBlank()) {
+                    val emptyMsg = when (lang) {
+                        LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "दोहराने के लिए अभी कोई पिछला जवाब उपलब्ध नहीं है सर।"
+                        LanguageStyle.ENGLISH -> "There is no previous response to repeat yet, sir."
+                    }
+                    ActionResult(false, emptyMsg, emptyMsg, lang, verifiedCompletion = false)
+                } else {
+                    ActionResult(true, "Repeating: $repeated", repeated, lang, verifiedCompletion = true)
+                }
+            }
             is VoiceCommand.ChatReply -> {
                 ActionResult(true, command.message, command.message, lang, verifiedCompletion = true)
             }
@@ -524,16 +599,172 @@ class ConversationManager(
         is VoiceCommand.SearchInApp,
         is VoiceCommand.CallContact,
         is VoiceCommand.SendWhatsAppMessage,
+        is VoiceCommand.OpenWhatsAppChat,
+        is VoiceCommand.ComposeSms,
+        is VoiceCommand.ComposeEmail,
         VoiceCommand.OpenContacts,
         is VoiceCommand.OpenSettings,
         is VoiceCommand.SetAlarm,
         is VoiceCommand.SetTimer,
         is VoiceCommand.SetReminder,
+        is VoiceCommand.ManageTask,
         is VoiceCommand.NavigateMaps,
         is VoiceCommand.ReadNotifications,
+        VoiceCommand.ReadScreen,
+        VoiceCommand.GetDeviceInfo,
         VoiceCommand.ClearMemory,
         VoiceCommand.StopListening -> true
         else -> false
+    }
+
+    private suspend fun handleOpenWhatsAppChatOnly(
+        command: VoiceCommand.OpenWhatsAppChat,
+        lang: LanguageStyle,
+        stages: MutableList<String>,
+        onPermissionRequired: (String) -> Unit
+    ): ActionResult {
+        stages.add("Permission Check")
+        if (!gateway.hasContactsPermission()) {
+            onPermissionRequired("READ_CONTACTS")
+            val msg = JarvisResponses.contactsPermissionNeeded(lang)
+            return ActionResult(false, msg, msg, lang, verifiedCompletion = false)
+        }
+        if (!gateway.isWhatsAppInstalled()) {
+            val msg = when (lang) {
+                LanguageStyle.HINDI -> "इस डिवाइस पर WhatsApp इंस्टॉल नहीं है सर।"
+                LanguageStyle.HINGLISH -> "इस phone में WhatsApp installed नहीं है सर।"
+                LanguageStyle.ENGLISH -> "WhatsApp is not installed on this device, sir."
+            }
+            return ActionResult(false, msg, msg, lang, verifiedCompletion = false)
+        }
+        val matches = gateway.findMatchingContacts(command.contactQuery)
+        if (matches.isEmpty()) {
+            val msg = JarvisResponses.contactNotFound(command.contactQuery, lang)
+            return ActionResult(false, msg, msg, lang, verifiedCompletion = false)
+        }
+        if (matches.size > 1) {
+            updateState(
+                ConversationState.AwaitingContactChoice(
+                    actionKind = PendingActionKind.WHATSAPP_MESSAGE,
+                    options = matches.take(4),
+                    pendingMessage = null,
+                    language = lang
+                )
+            )
+            val prompt = JarvisResponses.duplicateContactsFound(command.contactQuery, matches, lang)
+            return ActionResult(true, prompt, prompt, lang, verifiedCompletion = true)
+        }
+        val contact = matches.first()
+        lastContactName = contact.displayName
+        stages.add("Execution")
+        val openRes = gateway.openWhatsAppChat(contact.phoneNumber, null)
+        return if (openRes.success) {
+            val spoken = JarvisResponses.openingWhatsAppChat(contact.displayName, lang)
+            ActionResult(true, "Opened WhatsApp chat for ${contact.displayName}", spoken, lang, verifiedCompletion = true)
+        } else {
+            openRes.copy(detectedLanguage = lang, verifiedCompletion = false)
+        }
+    }
+
+    private suspend fun handleComposeSms(
+        command: VoiceCommand.ComposeSms,
+        lang: LanguageStyle,
+        stages: MutableList<String>,
+        onPermissionRequired: (String) -> Unit
+    ): ActionResult {
+        if (command.contactQuery.isBlank()) {
+            val msg = when (lang) {
+                LanguageStyle.HINDI -> "सर, किसको SMS भेजना है?"
+                LanguageStyle.HINGLISH -> "सर, किसको SMS भेजना है?"
+                LanguageStyle.ENGLISH -> "Who would you like to send the SMS to, sir?"
+            }
+            return ActionResult(false, msg, msg, lang, verifiedCompletion = false)
+        }
+        stages.add("Permission Check")
+        if (!gateway.hasContactsPermission()) {
+            onPermissionRequired("READ_CONTACTS")
+            val msg = JarvisResponses.contactsPermissionNeeded(lang)
+            return ActionResult(false, msg, msg, lang, verifiedCompletion = false)
+        }
+        val matches = gateway.findMatchingContacts(command.contactQuery)
+        if (matches.isEmpty()) {
+            val msg = JarvisResponses.contactNotFound(command.contactQuery, lang)
+            return ActionResult(false, msg, msg, lang, verifiedCompletion = false)
+        }
+        val contact = matches.first()
+        lastContactName = contact.displayName
+        stages.add("Execution")
+        return gateway.composeSms(contact.phoneNumber, contact.displayName, command.messageText, lang)
+    }
+
+    private fun handleManageTask(
+        command: VoiceCommand.ManageTask,
+        lang: LanguageStyle,
+        stages: MutableList<String>
+    ): ActionResult {
+        stages.add("Execution")
+        val store = taskStore ?: return ActionResult(
+            false,
+            "Task memory store is unavailable.",
+            detectedLanguage = lang,
+            verifiedCompletion = false
+        )
+        return when (command.action) {
+            TaskCommandAction.ADD -> {
+                val title = command.title?.trim().orEmpty().ifEmpty { "Saved Task" }
+                store.addTask(
+                    JarvisTask(
+                        id = UUID.randomUUID().toString(),
+                        title = title,
+                        dueNote = if (command.repeatRule.name != "NONE") command.repeatRule.label else "",
+                        repeatRule = command.repeatRule,
+                        completed = false,
+                        createdAtMillis = clock()
+                    )
+                )
+                val repeatText = if (command.repeatRule.name != "NONE") " (${command.repeatRule.label})" else ""
+                val msg = when (lang) {
+                    LanguageStyle.HINDI -> "जी सर, \"$title\"$repeatText को आपके टास्क लिस्ट में जोड़ दिया है।"
+                    LanguageStyle.HINGLISH -> "जी सर, \"$title\"$repeatText को task list में save कर दिया है।"
+                    LanguageStyle.ENGLISH -> "Saved task \"$title\"$repeatText to your memory, sir."
+                }
+                ActionResult(true, "Saved task: $title$repeatText", msg, lang, verifiedCompletion = true)
+            }
+            TaskCommandAction.LIST -> {
+                val tasks = store.getTasks().filterNot { it.completed }
+                val msg = if (tasks.isEmpty()) {
+                    when (lang) {
+                        LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "अभी कोई पेंडिंग टास्क सेव नहीं है सर।"
+                        LanguageStyle.ENGLISH -> "You have no pending tasks right now, sir."
+                    }
+                } else {
+                    val summary = tasks.take(5).mapIndexed { i, t -> "${i + 1}. ${t.title}" }.joinToString(", ")
+                    when (lang) {
+                        LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "सर, आपके ${tasks.size} पेंडिंग टास्क हैं: $summary।"
+                        LanguageStyle.ENGLISH -> "You have ${tasks.size} pending tasks: $summary."
+                    }
+                }
+                ActionResult(true, msg, msg, lang, verifiedCompletion = true)
+            }
+            TaskCommandAction.COMPLETE -> {
+                val query = command.title?.trim().orEmpty()
+                val match = store.getTasks().firstOrNull { !it.completed && it.title.contains(query, ignoreCase = true) }
+                if (match != null) {
+                    store.toggleTaskCompleted(match.id)
+                    val msg = when (lang) {
+                        LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "जी सर, \"${match.title}\" पूरा चिह्नित कर दिया है।"
+                        LanguageStyle.ENGLISH -> "Marked task \"${match.title}\" as completed, sir."
+                    }
+                    ActionResult(true, "Completed task: ${match.title}", msg, lang, verifiedCompletion = true)
+                } else {
+                    val msg = when (lang) {
+                        LanguageStyle.HINDI, LanguageStyle.HINGLISH -> "\"$query\" नाम का कोई पेंडिंग टास्क नहीं मिला सर।"
+                        LanguageStyle.ENGLISH -> "No matching pending task found for \"$query\", sir."
+                    }
+                    ActionResult(false, msg, msg, lang, verifiedCompletion = false)
+                }
+            }
+        }
     }
 
     private suspend fun handleSendWhatsApp(

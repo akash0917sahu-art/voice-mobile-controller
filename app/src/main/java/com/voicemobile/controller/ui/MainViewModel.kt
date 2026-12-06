@@ -21,9 +21,12 @@ import com.voicemobile.controller.domain.model.ConversationState
 import com.voicemobile.controller.domain.model.LanguageStyle
 import com.voicemobile.controller.domain.model.PipelineTrace
 import com.voicemobile.controller.domain.model.SafeAliasTarget
+import com.voicemobile.controller.domain.model.TaskRepeatRule
 import com.voicemobile.controller.domain.model.VoiceCommand
 import com.voicemobile.controller.domain.parser.ConversationManager
+import com.voicemobile.controller.domain.parser.JarvisTask
 import com.voicemobile.controller.domain.parser.VoiceCommandParser
+import com.voicemobile.controller.executor.AiDiagnostics
 import com.voicemobile.controller.executor.DeviceActionExecutor
 import com.voicemobile.controller.executor.DeviceCallState
 import com.voicemobile.controller.executor.HttpLlmIntentClassifier
@@ -84,15 +87,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val conversationManager = ConversationManager(
         gateway = actionExecutor,
         aliasStore = preferences,
-        llmClient = llmClassifier
+        taskStore = preferences,
+        llmClient = llmClassifier,
+        defaultCityProvider = { settings.value.defaultCity }
     )
     private val logIdCounter = AtomicLong(1L)
+
+    private var lastVoiceTranscript: String = ""
+    private var lastVoiceTranscriptAtMillis: Long = 0L
 
     private lateinit var voiceListener: VoiceListenerManager
     private lateinit var ttsManager: TtsFeedbackManager
 
     val settings: StateFlow<UserSettings> = preferences.settings
     val aliases: StateFlow<List<CommandAlias>> = preferences.aliasesFlow
+    val tasks: StateFlow<List<JarvisTask>> = preferences.tasksFlow
+    val aiDiagnostics: StateFlow<AiDiagnostics> = llmClassifier.diagnostics
     val conversationState: StateFlow<ConversationState> = conversationManager.state
     val lastDetectedLanguage: StateFlow<LanguageStyle> = conversationManager.lastDetectedLanguage
     val lastPipelineTrace: StateFlow<PipelineTrace?> = conversationManager.lastPipelineTrace
@@ -106,6 +116,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _logs = MutableStateFlow<List<CommandLogEntry>>(emptyList())
     val logs: StateFlow<List<CommandLogEntry>> = _logs.asStateFlow()
+
+    private val _diagnostics = MutableStateFlow(SystemDiagnosticsSnapshot())
+    val diagnostics: StateFlow<SystemDiagnosticsSnapshot> = _diagnostics.asStateFlow()
 
     private val _lastParsedSummary = MutableStateFlow<String?>(null)
     val lastParsedSummary: StateFlow<String?> = _lastParsedSummary.asStateFlow()
@@ -133,6 +146,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val availableTtsVoices: StateFlow<List<TtsVoiceOption>>
 
     init {
+        val loadedLogs = preferences.loadHistoryIfAllowed()
+        if (loadedLogs.isNotEmpty()) {
+            _logs.value = loadedLogs
+            val maxId = loadedLogs.maxOfOrNull { it.id } ?: 0L
+            logIdCounter.set(maxId + 1L)
+        }
+
         ttsManager = TtsFeedbackManager(
             context = appContext,
             onSpeechStart = { voiceListener.pauseForTts() },
@@ -157,6 +177,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ttsManager.setLanguage(initialSettings.language)
         ttsManager.setEnabled(initialSettings.ttsEnabled)
         ttsManager.setSpeechRate(initialSettings.ttsSpeechRate)
+        ttsManager.setSpeechPitch(initialSettings.ttsPitch)
         ttsManager.setSpeechVolume(initialSettings.ttsVolume)
         ttsManager.setPreferredVoiceName(initialSettings.ttsVoiceName)
 
@@ -166,14 +187,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun observeBridges() {
         viewModelScope.launch {
-            AccessibilityBridge.isConnected.collectLatest {
-                refreshPermissions()
-            }
+            AccessibilityBridge.isConnected.collectLatest { refreshPermissions() }
         }
         viewModelScope.launch {
-            NotificationBridge.isConnected.collectLatest {
-                refreshPermissions()
-            }
+            NotificationBridge.isConnected.collectLatest { refreshPermissions() }
+        }
+        viewModelScope.launch {
+            VoiceForegroundService.isRunning.collectLatest { rebuildDiagnostics() }
+        }
+        viewModelScope.launch {
+            aiDiagnostics.collectLatest { rebuildDiagnostics() }
         }
         viewModelScope.launch {
             VoiceForegroundService.stopRequested.collectLatest { stopRequested ->
@@ -228,6 +251,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             chromeInstalled = actionExecutor.isChromeInstalled(),
             internetConnected = actionExecutor.isInternetAvailable()
         )
+
+        rebuildDiagnostics()
+    }
+
+    private fun rebuildDiagnostics() {
+        _diagnostics.value = DiagnosticsBuilder.build(
+            permissions = _permissions.value,
+            connectedApps = _connectedApps.value,
+            settings = settings.value,
+            aiDiagnostics = aiDiagnostics.value,
+            isForegroundServiceRunning = VoiceForegroundService.isRunning.value,
+            failedCommandCount = _logs.value.take(15).count { !it.success }
+        )
     }
 
     private fun hasPermission(permission: String): Boolean {
@@ -241,7 +277,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshPermissions()
         if (!_permissions.value.hasMicPermission) return
 
-        // Interrupt TTS if currently speaking and immediately listen
         if (ttsManager.isSpeaking.value) {
             ttsManager.stop()
             voiceListener.setContinuousMode(settings.value.continuousListenEnabled)
@@ -283,6 +318,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 voiceListener.stopListening()
             }
         }
+        rebuildDiagnostics()
     }
 
     fun setWakeWordEnabled(enabled: Boolean) {
@@ -290,10 +326,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (enabled && !settings.value.continuousListenEnabled) {
             setContinuousListening(true)
         }
+        rebuildDiagnostics()
     }
 
     fun setPrivacyMaskSensitiveNotifications(enabled: Boolean) {
         preferences.setPrivacyMaskSensitiveNotifications(enabled)
+    }
+
+    fun setSaveHistoryEnabled(enabled: Boolean) {
+        preferences.setSaveHistoryEnabled(enabled)
+        if (enabled) {
+            preferences.saveHistoryIfAllowed(_logs.value)
+        }
+    }
+
+    fun setPersonalProfile(userName: String, defaultCity: String) {
+        preferences.setPersonalProfile(userName, defaultCity)
     }
 
     fun setLanguage(language: VoiceLanguage) {
@@ -310,6 +358,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setTtsSpeechRate(rate: Float) {
         preferences.setTtsSpeechRate(rate)
         ttsManager.setSpeechRate(rate)
+    }
+
+    fun setTtsPitch(pitch: Float) {
+        preferences.setTtsPitch(pitch)
+        ttsManager.setSpeechPitch(pitch)
     }
 
     fun setTtsVolume(volume: Float) {
@@ -335,6 +388,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         preferences.setAiBrainConfig(enabled, provider, apiKey, modelName, baseUrl)
         _aiTestStatus.value = null
+        rebuildDiagnostics()
     }
 
     fun testAiBrainConnection() {
@@ -342,6 +396,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val (_, message) = llmClassifier.testConnection()
             _aiTestStatus.value = message
+            rebuildDiagnostics()
         }
     }
 
@@ -365,6 +420,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeAlias(id: String) {
         preferences.removeAlias(id)
+    }
+
+    fun addTask(title: String, dueNote: String, repeatRule: TaskRepeatRule) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        preferences.addTask(
+            JarvisTask(
+                id = UUID.randomUUID().toString(),
+                title = clean,
+                dueNote = dueNote.trim(),
+                repeatRule = repeatRule
+            )
+        )
+    }
+
+    fun toggleTaskCompleted(id: String) {
+        preferences.toggleTaskCompleted(id)
+    }
+
+    fun updateTask(id: String, title: String, dueNote: String, repeatRule: TaskRepeatRule) {
+        preferences.updateTask(id, title, dueNote, repeatRule)
+    }
+
+    fun removeTask(id: String) {
+        preferences.removeTask(id)
+    }
+
+    fun exportSafeMemoryJson(): String {
+        return preferences.exportSafeMemoryJson(_logs.value)
     }
 
     fun setPrivilegedBridgeMode(mode: PrivilegedBridgeMode) {
@@ -395,14 +479,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearMemory() {
         conversationManager.clearMemory()
         NotificationBridge.clearAllInMemory()
+        preferences.clearSavedHistory()
         _logs.value = emptyList()
         _lastParsedSummary.value = null
         ttsManager.stop()
+        rebuildDiagnostics()
     }
 
     fun processCommand(rawInput: String, fromVoiceInput: Boolean = false) {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
+
+        // Phase 15: Prevent duplicate voice transcripts within 1200ms window
+        if (fromVoiceInput) {
+            val now = System.currentTimeMillis()
+            if (trimmed.equals(lastVoiceTranscript, ignoreCase = true) &&
+                (now - lastVoiceTranscriptAtMillis) < 1200L
+            ) {
+                return
+            }
+            lastVoiceTranscript = trimmed
+            lastVoiceTranscriptAtMillis = now
+        }
 
         _lastParsedSummary.value = "Analyzing..."
 
@@ -432,13 +530,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val trace = conversationManager.lastPipelineTrace.value
-                if (trace?.entities?.intentName == "StopListening") {
-                    setContinuousListening(false)
-                    voiceListener.stopListening()
-                }
-                if (trace?.entities?.intentName == "ClearMemory") {
-                    _logs.value = emptyList()
-                    NotificationBridge.clearAllInMemory()
+                when (trace?.entities?.intentName) {
+                    "StopListening" -> {
+                        setContinuousListening(false)
+                        voiceListener.stopListening()
+                    }
+                    "StopSpeaking" -> {
+                        ttsManager.stop()
+                    }
+                    "ClearMemory" -> {
+                        _logs.value = emptyList()
+                        preferences.clearSavedHistory()
+                        NotificationBridge.clearAllInMemory()
+                    }
                 }
 
                 val summary = if (trace != null) {
@@ -457,7 +561,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     resultMessage = result.message,
                     verified = result.verifiedCompletion
                 )
-                _logs.value = (listOf(entry) + _logs.value).take(60)
+                val updatedLogs = (listOf(entry) + _logs.value).take(60)
+                _logs.value = updatedLogs
+                preferences.saveHistoryIfAllowed(updatedLogs)
+                rebuildDiagnostics()
 
                 if (settings.value.ttsEnabled && result.spokenFeedback.isNotBlank()) {
                     ttsManager.speak(
@@ -478,6 +585,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearLogs() {
         _logs.value = emptyList()
+        preferences.clearSavedHistory()
+        rebuildDiagnostics()
     }
 
     override fun onCleared() {

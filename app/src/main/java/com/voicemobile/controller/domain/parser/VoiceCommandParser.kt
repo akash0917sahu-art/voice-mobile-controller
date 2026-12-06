@@ -111,8 +111,12 @@ object VoiceCommandParser {
         } else {
             "WhatsApp to ${command.contactQuery}: \"${command.messageText}\""
         }
+        is VoiceCommand.OpenWhatsAppChat -> "Open WhatsApp chat: ${command.contactQuery}"
+        is VoiceCommand.ComposeSms -> "SMS to ${command.contactQuery}"
+        is VoiceCommand.ComposeEmail -> "Email draft: ${command.recipientQuery}"
         VoiceCommand.OpenContacts -> "Open contacts"
         VoiceCommand.GetBatteryStatus -> "Battery status"
+        VoiceCommand.GetDeviceInfo -> "Device info"
         is VoiceCommand.GetWeather -> if (command.cityQuery.isNullOrBlank()) {
             "Weather check"
         } else {
@@ -123,12 +127,16 @@ object VoiceCommandParser {
         is VoiceCommand.SetAlarm -> "Alarm: ${String.format(Locale.US, "%02d:%02d", command.hour24, command.minute)}"
         is VoiceCommand.SetTimer -> "Timer: ${command.durationSeconds}s"
         is VoiceCommand.SetReminder -> "Reminder: ${command.title}"
+        is VoiceCommand.ManageTask -> "Task (${command.action.name.lowercase()}): ${command.title ?: "list"}"
         is VoiceCommand.Brightness -> "Brightness: ${command.action.name.lowercase()}"
         is VoiceCommand.MediaControl -> "Media: ${command.action.name.lowercase()}"
         is VoiceCommand.NavigateMaps -> "Navigate: ${command.destination}"
         is VoiceCommand.ReadNotifications -> "Read notifications${command.filterApp?.let { " ($it)" } ?: ""}"
+        VoiceCommand.ReadScreen -> "Read screen content"
         VoiceCommand.ClearMemory -> "Clear memory"
         VoiceCommand.WakeOnly -> "Wake word activated"
+        VoiceCommand.StopSpeaking -> "Stop speaking"
+        VoiceCommand.RepeatLastResponse -> "Repeat last response"
         is VoiceCommand.ChatReply -> "AI Chat response"
         is VoiceCommand.SelectOption -> "Select option #${command.index + 1}"
         VoiceCommand.ConfirmAction -> "Confirm"
@@ -517,6 +525,16 @@ object VoiceCommandParser {
         }
         if (mentionsSettings && containsAnyWord(text, "app", "apps", "application", "ऐप्स")) {
             return VoiceCommand.OpenSettings(SettingsSection.APPS)
+        }
+        if (containsAnyWord(text, "battery saver", "power saving") || text.contains("battery saver")) {
+            if (mentionsSettings || mentionsOpen || text.contains("battery saver")) {
+                return VoiceCommand.OpenSettings(SettingsSection.BATTERY_SAVER)
+            }
+        }
+        if (text.contains("mobile data") || text.contains("cellular") || text.contains("data settings")) {
+            if (mentionsSettings || mentionsOpen) {
+                return VoiceCommand.OpenSettings(SettingsSection.MOBILE_DATA)
+            }
         }
         if (text in setOf("settings", "open settings", "settings kholo", "kholo settings", "सेटिंग्स", "सेटिंग्स खोलो")) {
             return VoiceCommand.OpenSettings(SettingsSection.GENERAL)

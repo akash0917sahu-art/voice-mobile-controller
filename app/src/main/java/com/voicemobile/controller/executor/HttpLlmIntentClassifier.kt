@@ -13,6 +13,9 @@ import com.voicemobile.controller.domain.model.VolumeAction
 import com.voicemobile.controller.domain.parser.IntentLlmClient
 import com.voicemobile.controller.domain.parser.SemanticParseResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,10 +24,20 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.Locale
 
+data class AiDiagnostics(
+    val totalRequests: Int = 0,
+    val successfulRequests: Int = 0,
+    val failedRequests: Int = 0,
+    val rateLimitHits: Int = 0,
+    val timeoutHits: Int = 0,
+    val lastErrorMessage: String? = null,
+    val lastLatencyMillis: Long = 0L
+)
+
 /**
  * Optional multi-provider LLM intent classifier + conversational AI brain
- * (Gemini or OpenAI-compatible). Gracefully returns null on offline/errors so
- * Local Semantic NLU handles offline mobile commands reliably.
+ * (Gemini or OpenAI-compatible) with usage/error/rate-limit monitoring and automatic
+ * fallback to Local Semantic NLU when offline, unconfigured, or errored.
  */
 class HttpLlmIntentClassifier(
     private val providerSelector: () -> AiProvider,
@@ -35,6 +48,9 @@ class HttpLlmIntentClassifier(
     private val networkChecker: () -> Boolean
 ) : IntentLlmClient {
 
+    private val _diagnostics = MutableStateFlow(AiDiagnostics())
+    val diagnostics: StateFlow<AiDiagnostics> = _diagnostics.asStateFlow()
+
     override fun isConfigured(): Boolean {
         return enabledProvider() && apiKeyProvider().trim().isNotEmpty()
     }
@@ -44,8 +60,10 @@ class HttpLlmIntentClassifier(
             return false to "कृपया पहले API Key दर्ज करें (Enter an API key first)."
         }
         if (!networkChecker()) {
+            recordFailure(lastError = "इंटरनेट उपलब्ध नहीं है (Offline)")
             return false to "इंटरनेट उपलब्ध नहीं है (No internet connection available)."
         }
+        val started = System.currentTimeMillis()
         return withContext(Dispatchers.IO) {
             try {
                 val provider = providerSelector()
@@ -60,17 +78,25 @@ class HttpLlmIntentClassifier(
                 val parsed = raw?.let {
                     parseJsonCommand(it, ConversationState.Idle, "${provider.displayName} ($model)")
                 }
+                val latency = System.currentTimeMillis() - started
                 if (parsed != null) {
-                    true to "कनेक्टेड: ${parsed.entities.source} • Test intent: ${parsed.entities.intentName}"
+                    recordSuccess(latency)
+                    true to "कनेक्टेड (${latency}ms): ${parsed.entities.source} • Test intent: ${parsed.entities.intentName}"
                 } else {
+                    recordFailure(lastError = "अमान्य मॉडल प्रतिक्रिया (Invalid model JSON)")
                     false to "मॉडल से मान्य उत्तर नहीं मिला (Unexpected response format)."
                 }
             } catch (_: SocketTimeoutException) {
+                recordFailure(timeout = true, lastError = "API Timeout (समय समाप्त)")
                 false to "समय समाप्त (API Timeout): मॉडल सर्वर से उत्तर समय पर नहीं मिला।"
-            } catch (e: IllegalStateException) {
-                false to "API त्रुटि: ${e.message ?: "कनेक्शन विफल"}"
+            } catch (e: HttpStatusException) {
+                val errMsg = mapHttpStatusError(e.code)
+                recordFailure(rateLimited = e.code == 429, lastError = errMsg)
+                false to errMsg
             } catch (e: Exception) {
-                false to "कनेक्शन विफल: ${e.message ?: "अज्ञात त्रुटि"}"
+                val errMsg = "कनेक्शन विफल: ${e.message ?: "अज्ञात त्रुटि"}"
+                recordFailure(lastError = errMsg)
+                false to errMsg
             }
         }
     }
@@ -87,6 +113,7 @@ class HttpLlmIntentClassifier(
         val apiKey = apiKeyProvider().trim()
         val model = modelProvider().trim().ifEmpty { provider.defaultModel }
         val baseUrl = baseUrlProvider().trim().ifEmpty { "https://api.openai.com/v1/chat/completions" }
+        val started = System.currentTimeMillis()
 
         return withContext(Dispatchers.IO) {
             try {
@@ -94,14 +121,64 @@ class HttpLlmIntentClassifier(
                 val rawJsonText = when (provider) {
                     AiProvider.GEMINI -> callGemini(apiKey, model, prompt)
                     AiProvider.OPENAI_COMPATIBLE -> callOpenAiCompatible(baseUrl, apiKey, model, prompt)
-                } ?: return@withContext null
-
-                parseJsonCommand(rawJsonText, conversationState, "${provider.displayName} ($model)")
-            } catch (_: Exception) {
+                }
+                val latency = System.currentTimeMillis() - started
+                val parsed = rawJsonText?.let {
+                    parseJsonCommand(it, conversationState, "${provider.displayName} ($model)")
+                }
+                if (parsed != null) {
+                    recordSuccess(latency)
+                } else {
+                    recordFailure(lastError = "Fallback to Offline NLU")
+                }
+                parsed
+            } catch (_: SocketTimeoutException) {
+                recordFailure(timeout = true, lastError = "API Timeout - Fallback to Offline NLU")
+                null
+            } catch (e: HttpStatusException) {
+                recordFailure(rateLimited = e.code == 429, lastError = mapHttpStatusError(e.code))
+                null
+            } catch (e: Exception) {
+                recordFailure(lastError = e.message ?: "LLM Request failed")
                 null
             }
         }
     }
+
+    private fun recordSuccess(latencyMs: Long) {
+        val prev = _diagnostics.value
+        _diagnostics.value = prev.copy(
+            totalRequests = prev.totalRequests + 1,
+            successfulRequests = prev.successfulRequests + 1,
+            lastErrorMessage = null,
+            lastLatencyMillis = latencyMs
+        )
+    }
+
+    private fun recordFailure(
+        rateLimited: Boolean = false,
+        timeout: Boolean = false,
+        lastError: String
+    ) {
+        val prev = _diagnostics.value
+        _diagnostics.value = prev.copy(
+            totalRequests = prev.totalRequests + 1,
+            failedRequests = prev.failedRequests + 1,
+            rateLimitHits = prev.rateLimitHits + if (rateLimited) 1 else 0,
+            timeoutHits = prev.timeoutHits + if (timeout) 1 else 0,
+            lastErrorMessage = lastError
+        )
+    }
+
+    private fun mapHttpStatusError(code: Int): String = when (code) {
+        401, 403 -> "अमान्य या अनधिकृत API Key (HTTP $code)"
+        404 -> "चयनित मॉडल या Endpoint नहीं मिला (HTTP 404)"
+        429 -> "Rate Limit पार हो गई (HTTP 429) — कृपया थोड़ी देर बाद प्रयास करें"
+        in 500..599 -> "AI सर्वर अस्थायी रूप से व्यस्त है (HTTP $code)"
+        else -> "API त्रुटि (HTTP $code)"
+    }
+
+    private class HttpStatusException(val code: Int) : IllegalStateException("HTTP $code")
 
     private fun callGemini(apiKey: String, model: String, prompt: String): String? {
         val endpoint =
@@ -128,7 +205,7 @@ class HttpLlmIntentClassifier(
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 4500
-            readTimeout = 6000
+            readTimeout = 6500
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
         }
@@ -137,7 +214,7 @@ class HttpLlmIntentClassifier(
             conn.outputStream.bufferedWriter().use { it.write(requestBody) }
             val code = conn.responseCode
             if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code")
+                throw HttpStatusException(code)
             }
             val responseText = conn.inputStream.bufferedReader().use { it.readText() }
             val root = JSONObject(responseText)
@@ -176,7 +253,7 @@ class HttpLlmIntentClassifier(
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 4500
-            readTimeout = 6000
+            readTimeout = 6500
             doOutput = true
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Authorization", "Bearer $apiKey")
@@ -186,7 +263,7 @@ class HttpLlmIntentClassifier(
             conn.outputStream.bufferedWriter().use { it.write(requestBody) }
             val code = conn.responseCode
             if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code")
+                throw HttpStatusException(code)
             }
             val responseText = conn.inputStream.bufferedReader().use { it.readText() }
             val root = JSONObject(responseText)
@@ -212,13 +289,14 @@ class HttpLlmIntentClassifier(
             Return ONLY valid JSON:
             {"intent": "...", "app": null, "contact": null, "message": null, "query": null, "direction": null, "section": null, "city": null, "hour24": null, "minute": null, "seconds": null, "percent": null, "reply": null}
             Allowed intents:
-            OPEN_APP, CLOSE_APP, SEARCH_IN_APP, SEND_WHATSAPP, CALL_CONTACT, OPEN_CONTACTS,
-            GET_BATTERY, GET_WEATHER, GET_TIME, GET_DATE, SET_ALARM, SET_TIMER, SET_REMINDER,
-            BRIGHTNESS_UP, BRIGHTNESS_DOWN, BRIGHTNESS_SET, MEDIA_PLAY, MEDIA_PAUSE, MEDIA_NEXT, MEDIA_PREVIOUS,
-            NAVIGATE_MAPS, READ_NOTIFICATIONS, NAVIGATE_BACK, NAVIGATE_HOME, NAVIGATE_RECENTS,
-            NAVIGATE_NOTIFICATIONS, NAVIGATE_QUICK_SETTINGS, LOCK_SCREEN, SCREENSHOT,
-            SCROLL, TAP, TYPE_TEXT, VOLUME_UP, VOLUME_DOWN, VOLUME_MUTE, VOLUME_UNMUTE,
-            TORCH_ON, TORCH_OFF, OPEN_SETTINGS, CONFIRM, CANCEL, HELP, CHAT, UNKNOWN.
+            OPEN_APP, CLOSE_APP, SEARCH_IN_APP, SEND_WHATSAPP, OPEN_WHATSAPP_CHAT, COMPOSE_SMS, COMPOSE_EMAIL,
+            CALL_CONTACT, OPEN_CONTACTS, GET_BATTERY, GET_DEVICE_INFO, GET_WEATHER, GET_TIME, GET_DATE,
+            SET_ALARM, SET_TIMER, SET_REMINDER, BRIGHTNESS_UP, BRIGHTNESS_DOWN, BRIGHTNESS_SET,
+            MEDIA_PLAY, MEDIA_PAUSE, MEDIA_NEXT, MEDIA_PREVIOUS, NAVIGATE_MAPS, READ_NOTIFICATIONS,
+            READ_SCREEN, NAVIGATE_BACK, NAVIGATE_HOME, NAVIGATE_RECENTS, NAVIGATE_NOTIFICATIONS,
+            NAVIGATE_QUICK_SETTINGS, LOCK_SCREEN, SCREENSHOT, SCROLL, TAP, TYPE_TEXT,
+            VOLUME_UP, VOLUME_DOWN, VOLUME_MUTE, VOLUME_UNMUTE, VOLUME_SET,
+            TORCH_ON, TORCH_OFF, OPEN_SETTINGS, CONFIRM, CANCEL, REPEAT_LAST, STOP_SPEAKING, HELP, CHAT, UNKNOWN.
             For general Q&A / conversation, set intent="CHAT" and provide a concise natural answer in the user's language in "reply".
             Current context: ${state::class.simpleName}, lastContact=$lastContactName.
             User utterance: "$transcript"
@@ -253,9 +331,13 @@ class HttpLlmIntentClassifier(
             "CLOSE_APP" -> VoiceCommand.CloseApp(app)
             "SEARCH_IN_APP" -> VoiceCommand.SearchInApp(app, query.orEmpty())
             "SEND_WHATSAPP" -> VoiceCommand.SendWhatsAppMessage(contact.orEmpty(), message)
+            "OPEN_WHATSAPP_CHAT" -> contact?.let { VoiceCommand.OpenWhatsAppChat(it) } ?: VoiceCommand.Unknown(cleaned)
+            "COMPOSE_SMS" -> VoiceCommand.ComposeSms(contact.orEmpty(), message)
+            "COMPOSE_EMAIL" -> VoiceCommand.ComposeEmail(contact.orEmpty(), query, message)
             "CALL_CONTACT" -> VoiceCommand.CallContact(contact.orEmpty())
             "OPEN_CONTACTS" -> VoiceCommand.OpenContacts
             "GET_BATTERY" -> VoiceCommand.GetBatteryStatus
+            "GET_DEVICE_INFO" -> VoiceCommand.GetDeviceInfo
             "GET_WEATHER" -> VoiceCommand.GetWeather(city)
             "GET_TIME" -> VoiceCommand.GetTime
             "GET_DATE" -> VoiceCommand.GetDate
@@ -281,6 +363,7 @@ class HttpLlmIntentClassifier(
             "MEDIA_PREVIOUS" -> VoiceCommand.MediaControl(MediaAction.PREVIOUS)
             "NAVIGATE_MAPS" -> (query ?: city)?.let { VoiceCommand.NavigateMaps(it) } ?: VoiceCommand.Unknown(cleaned)
             "READ_NOTIFICATIONS" -> VoiceCommand.ReadNotifications(app)
+            "READ_SCREEN" -> VoiceCommand.ReadScreen
             "NAVIGATE_BACK" -> VoiceCommand.Navigate(NavigationTarget.BACK)
             "NAVIGATE_HOME" -> VoiceCommand.Navigate(NavigationTarget.HOME)
             "NAVIGATE_RECENTS" -> VoiceCommand.Navigate(NavigationTarget.RECENTS)
@@ -303,6 +386,10 @@ class HttpLlmIntentClassifier(
             "VOLUME_DOWN" -> VoiceCommand.Volume(VolumeAction.DOWN)
             "VOLUME_MUTE" -> VoiceCommand.Volume(VolumeAction.MUTE)
             "VOLUME_UNMUTE" -> VoiceCommand.Volume(VolumeAction.UNMUTE)
+            "VOLUME_SET" -> {
+                val pct = obj.optInt("percent", -1)
+                if (pct in 0..100) VoiceCommand.Volume(VolumeAction.SET, pct) else VoiceCommand.Unknown(cleaned)
+            }
             "TORCH_ON" -> VoiceCommand.Torch(true)
             "TORCH_OFF" -> VoiceCommand.Torch(false)
             "OPEN_SETTINGS" -> {
@@ -313,6 +400,8 @@ class HttpLlmIntentClassifier(
             }
             "CONFIRM" -> VoiceCommand.ConfirmAction
             "CANCEL" -> VoiceCommand.CancelAction
+            "REPEAT_LAST" -> VoiceCommand.RepeatLastResponse
+            "STOP_SPEAKING" -> VoiceCommand.StopSpeaking
             "HELP" -> VoiceCommand.Help
             "CHAT" -> reply?.let { VoiceCommand.ChatReply(it) } ?: VoiceCommand.Unknown(cleaned)
             else -> return null

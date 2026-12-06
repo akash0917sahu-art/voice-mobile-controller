@@ -36,6 +36,7 @@ class TtsFeedbackManager(
     private var isReady = false
     private var enabled = true
     private var speechRate = 1.0f
+    private var speechPitch = 1.0f
     private var speechVolume = 1.0f
     private var preferredVoiceName: String? = null
     private var defaultEnglishLocale: Locale = Locale("en", "IN")
@@ -54,7 +55,7 @@ class TtsFeedbackManager(
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             isReady = true
-            tts?.setPitch(1.0f)
+            tts?.setPitch(speechPitch)
             tts?.setSpeechRate(speechRate)
             loadAvailableVoices()
             selectBestVoiceFor(Locale("hi", "IN"))
@@ -136,6 +137,13 @@ class TtsFeedbackManager(
         }
     }
 
+    fun setSpeechPitch(pitch: Float) {
+        speechPitch = pitch.coerceIn(0.75f, 1.35f)
+        if (isReady) {
+            tts?.setPitch(speechPitch)
+        }
+    }
+
     fun setSpeechVolume(volume: Float) {
         speechVolume = volume.coerceIn(0.2f, 1.0f)
     }
@@ -178,6 +186,7 @@ class TtsFeedbackManager(
             LanguageStyle.ENGLISH -> defaultEnglishLocale
         }
         selectBestVoiceFor(targetLocale)
+        tts?.setPitch(speechPitch)
         tts?.setSpeechRate(speechRate)
 
         if (!queueAdd) {

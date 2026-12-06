@@ -281,6 +281,53 @@ private val commandCategories = listOf(
                 testPhrase = "Memory clear karo"
             )
         )
+    ),
+    CommandCategory(
+        name = "Screen Awareness, Communication, Tasks & Plans",
+        examples = listOf(
+            CommandExample(
+                title = "Read Active Screen & Buttons",
+                english = "What is on my screen? / Read screen",
+                hinglish = "Screen par kya hai? / Screen padho",
+                hindi = "स्क्रीन पर क्या है? / स्क्रीन पढ़ो",
+                testPhrase = "Screen par kya hai?"
+            ),
+            CommandExample(
+                title = "Device Info & Storage",
+                english = "Tell me device info / Android version",
+                hinglish = "Device info batao / Phone storage kitni hai",
+                hindi = "डिवाइस जानकारी बताओ",
+                testPhrase = "Device info batao"
+            ),
+            CommandExample(
+                title = "SMS & Email Drafts",
+                english = "Send SMS to Suraj / Draft email to Amit",
+                hinglish = "Suraj ko SMS bhejo hello / Amit ko email likho",
+                hindi = "सूरज को SMS भेजो / अमित को ईमेल लिखो",
+                testPhrase = "Suraj ko SMS bhejo hello"
+            ),
+            CommandExample(
+                title = "Open Specific WhatsApp Chat",
+                english = "Open Amit's WhatsApp chat",
+                hinglish = "WhatsApp kholo aur Amit ka chat kholo",
+                hindi = "अमित की व्हाट्सएप चैट खोलो",
+                testPhrase = "WhatsApp kholo aur Amit ka chat kholo"
+            ),
+            CommandExample(
+                title = "Multi-Step Execution Plan",
+                english = "Open YouTube, search music and set volume 30%",
+                hinglish = "JARVIS, YouTube kholo, music search karo aur volume 30 percent kar do",
+                hindi = "यूट्यूब खोलो, म्यूजिक खोजो और वॉल्यूम 30 प्रतिशत कर दो",
+                testPhrase = "JARVIS, YouTube kholo, music search karo aur volume 30 percent kar do"
+            ),
+            CommandExample(
+                title = "Tasks, Repeating Reminders & Repeat",
+                english = "Add task buy milk / Repeat last response / Stop speaking",
+                hinglish = "Task add karo buy milk / Repeat karo / Chup raho",
+                hindi = "टास्क जोड़ो / फिर से बोलो / चुप रहो",
+                testPhrase = "Task add karo buy milk"
+            )
+        )
     )
 )
 

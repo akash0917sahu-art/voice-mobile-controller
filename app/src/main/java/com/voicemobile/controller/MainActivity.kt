@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -77,12 +78,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.voicemobile.controller.data.AppThemeMode
 import com.voicemobile.controller.data.PrivilegedBridgeMode
+import com.voicemobile.controller.ui.DiagnosticActionType
 import com.voicemobile.controller.ui.MainViewModel
 import com.voicemobile.controller.ui.components.JarvisEmblem
 import com.voicemobile.controller.ui.components.SciFiBackground
 import com.voicemobile.controller.ui.screens.AiChatScreen
 import com.voicemobile.controller.ui.screens.CommandsGuideScreen
+import com.voicemobile.controller.ui.screens.DiagnosticsScreen
 import com.voicemobile.controller.ui.screens.HistoryScreen
+import com.voicemobile.controller.ui.screens.HomeScreen
+import com.voicemobile.controller.ui.screens.MemoryScreen
+import com.voicemobile.controller.ui.screens.SettingsScreen
 import com.voicemobile.controller.ui.screens.HomeScreen
 import com.voicemobile.controller.ui.screens.SettingsScreen
 import com.voicemobile.controller.ui.theme.JarvisTheme
@@ -114,8 +120,11 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
 
     val settings by viewModel.settings.collectAsState()
     val aliases by viewModel.aliases.collectAsState()
+    val tasks by viewModel.tasks.collectAsState()
     val permissions by viewModel.permissions.collectAsState()
     val connectedApps by viewModel.connectedApps.collectAsState()
+    val diagnostics by viewModel.diagnostics.collectAsState()
+    val aiDiagnostics by viewModel.aiDiagnostics.collectAsState()
     val listenerState by viewModel.listenerState.collectAsState()
     val isThinking by viewModel.isThinking.collectAsState()
     val isSpeaking by viewModel.isSpeaking.collectAsState()
@@ -134,7 +143,12 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
     val permissionRequestNeeded by viewModel.permissionRequestNeeded.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var subScreen by rememberSaveable { mutableIntStateOf(0) } // 0=MainTabs, 1=Memory, 2=Diagnostics
     var showLanguageMenu by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = subScreen != 0) {
+        subScreen = 0
+    }
 
     LaunchedEffect(navigateToCommandsTab) {
         if (navigateToCommandsTab) {
@@ -376,8 +390,8 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                         )
 
                         NavigationBarItem(
-                            selected = selectedTab == 0,
-                            onClick = { selectedTab = 0 },
+                            selected = subScreen == 0 && selectedTab == 0,
+                            onClick = { subScreen = 0; selectedTab = 0 },
                             colors = navItemColors,
                             icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
                             label = {
@@ -391,8 +405,8 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                             }
                         )
                         NavigationBarItem(
-                            selected = selectedTab == 1,
-                            onClick = { selectedTab = 1 },
+                            selected = subScreen == 0 && selectedTab == 1,
+                            onClick = { subScreen = 0; selectedTab = 1 },
                             colors = navItemColors,
                             icon = { Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null) },
                             label = {
@@ -406,8 +420,8 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                             }
                         )
                         NavigationBarItem(
-                            selected = selectedTab == 2,
-                            onClick = { selectedTab = 2 },
+                            selected = subScreen == 0 && selectedTab == 2,
+                            onClick = { subScreen = 0; selectedTab = 2 },
                             colors = navItemColors,
                             icon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null) },
                             label = {
@@ -421,8 +435,8 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                             }
                         )
                         NavigationBarItem(
-                            selected = selectedTab == 3,
-                            onClick = { selectedTab = 3 },
+                            selected = subScreen == 0 && selectedTab == 3,
+                            onClick = { subScreen = 0; selectedTab = 3 },
                             colors = navItemColors,
                             icon = { Icon(Icons.Rounded.History, contentDescription = null) },
                             label = {
@@ -436,8 +450,8 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                             }
                         )
                         NavigationBarItem(
-                            selected = selectedTab == 4,
-                            onClick = { selectedTab = 4 },
+                            selected = subScreen == 0 && selectedTab == 4,
+                            onClick = { subScreen = 0; selectedTab = 4 },
                             colors = navItemColors,
                             icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
                             label = {
@@ -454,8 +468,9 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                 }
             }
         ) { innerPadding ->
+            val routeKey = if (subScreen != 0) 100 + subScreen else selectedTab
             AnimatedContent(
-                targetState = selectedTab,
+                targetState = routeKey,
                 transitionSpec = {
                     fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(160))
                 },
@@ -463,8 +478,60 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding),
                 label = "jarvis_tab_transition"
-            ) { tab ->
-                when (tab) {
+            ) { target ->
+                when (target) {
+                    101 -> MemoryScreen(
+                        settings = settings,
+                        tasks = tasks,
+                        aliases = aliases,
+                        logsCount = logs.size,
+                        onBack = { subScreen = 0 },
+                        onSaveProfile = viewModel::setPersonalProfile,
+                        onAddTask = viewModel::addTask,
+                        onToggleTask = viewModel::toggleTaskCompleted,
+                        onRemoveTask = viewModel::removeTask,
+                        onRemoveAlias = viewModel::removeAlias,
+                        onSaveHistoryToggle = viewModel::setSaveHistoryEnabled,
+                        onExportMemory = {
+                            val json = viewModel.exportSafeMemoryJson()
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "JARVIS Safe Memory Export")
+                                putExtra(Intent.EXTRA_TEXT, json)
+                            }
+                            context.startActivity(
+                                Intent.createChooser(shareIntent, "Export JARVIS Memory")
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        },
+                        onClearAllMemory = viewModel::clearMemory
+                    )
+
+                    102 -> DiagnosticsScreen(
+                        snapshot = diagnostics,
+                        onBack = { subScreen = 0 },
+                        onRefresh = viewModel::refreshPermissions,
+                        onExecuteFix = { actionType ->
+                            when (actionType) {
+                                DiagnosticActionType.REQUEST_MIC ->
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                DiagnosticActionType.REQUEST_CONTACTS_CALL ->
+                                    requestContactsAndCall()
+                                DiagnosticActionType.OPEN_ACCESSIBILITY ->
+                                    openAccessibilitySettings()
+                                DiagnosticActionType.OPEN_NOTIFICATION_ACCESS ->
+                                    openNotificationAccessSettings()
+                                DiagnosticActionType.OPEN_WRITE_SETTINGS ->
+                                    openWriteSettings()
+                                DiagnosticActionType.OPEN_BATTERY_SETTINGS ->
+                                    openBatterySettings()
+                                DiagnosticActionType.TEST_AI_CONNECTION ->
+                                    viewModel.testAiBrainConnection()
+                                DiagnosticActionType.NONE -> Unit
+                            }
+                        }
+                    )
+
                     0 -> HomeScreen(
                         settings = settings,
                         permissions = permissions,
@@ -480,6 +547,8 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                         callState = callState,
                         latestLog = logs.firstOrNull(),
                         totalLogsCount = logs.size,
+                        openTasksCount = tasks.count { !it.completed },
+                        diagnosticIssueCount = diagnostics.issueCount,
                         onToggleListening = requestMicAndListen,
                         onStopSpeaking = viewModel::stopSpeaking,
                         onContinuousToggle = handleContinuousToggle,
@@ -501,7 +570,9 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                         onOpenBatterySettings = openBatterySettings,
                         onSubmitTextCommand = { viewModel.processCommand(it) },
                         onNavigateToChat = { selectedTab = 1 },
-                        onNavigateToHistory = { selectedTab = 3 }
+                        onNavigateToHistory = { selectedTab = 3 },
+                        onNavigateToMemory = { subScreen = 1 },
+                        onNavigateToDiagnostics = { subScreen = 2 }
                     )
 
                     1 -> AiChatScreen(
@@ -543,6 +614,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                         settings = settings,
                         aliases = aliases,
                         availableTtsVoices = availableTtsVoices,
+                        aiDiagnostics = aiDiagnostics,
                         aiTestStatus = aiTestStatus,
                         bridgeStatusMessage = bridgeStatusMessage,
                         isRootBinaryPresent = viewModel.isBridgeBinaryDetected(PrivilegedBridgeMode.ROOT_SU),
@@ -551,6 +623,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                         onLanguageSelected = viewModel::setLanguage,
                         onTtsToggle = viewModel::setTtsEnabled,
                         onTtsRateChange = viewModel::setTtsSpeechRate,
+                        onTtsPitchChange = viewModel::setTtsPitch,
                         onTtsVolumeChange = viewModel::setTtsVolume,
                         onTtsVoiceSelected = viewModel::setTtsVoiceName,
                         onContinuousToggle = handleContinuousToggle,
@@ -570,6 +643,8 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                         onUpdateAlias = viewModel::updateAlias,
                         onRemoveAlias = viewModel::removeAlias,
                         onClearMemory = viewModel::clearMemory,
+                        onOpenMemoryScreen = { subScreen = 1 },
+                        onOpenDiagnosticsScreen = { subScreen = 2 },
                         onBridgeModeSelected = viewModel::setPrivilegedBridgeMode,
                         onTestBridge = viewModel::testPrivilegedBridge,
                         onOpenAccessibilitySettings = openAccessibilitySettings,
