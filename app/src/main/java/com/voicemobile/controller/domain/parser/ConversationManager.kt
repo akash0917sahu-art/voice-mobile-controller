@@ -26,11 +26,11 @@ import java.util.UUID
 class ConversationManager(
     private val gateway: AssistantGateway,
     private val aliasStore: CommandAliasStore? = null,
-    private val taskStore: TaskMemoryStore? = null,
     private val llmClient: IntentLlmClient? = null,
-    private val defaultCityProvider: () -> String? = { null },
     private val contextTtlMillis: Long = 120_000L,
-    private val clock: () -> Long = { System.currentTimeMillis() }
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val taskStore: TaskMemoryStore? = null,
+    private val defaultCityProvider: () -> String? = { null }
 ) {
     private val _state = MutableStateFlow<ConversationState>(ConversationState.Idle)
     val state: StateFlow<ConversationState> = _state.asStateFlow()
