@@ -4,28 +4,45 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer subtle sound wave rings -->
+    <!-- Outer segmented cyan Arc-Reactor orbital ring -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M30,54 A24,24 0 0,1 78,54"
-        android:strokeColor="#66FFFFFF"
+        android:pathData="M54,20 A34,34 0 0,1 83.4,37"
+        android:strokeColor="#00F0FF"
         android:strokeLineCap="round"
-        android:strokeWidth="3.5" />
-    <!-- Microphone capsule -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,28 C48.48,28 44,32.48 44,38 L44,54 C44,59.52 48.48,64 54,64 C59.52,64 64,59.52 64,54 L64,38 C64,32.48 59.52,28 54,28 Z" />
-    <!-- Microphone cradle & stand -->
+        android:strokeWidth="4" />
     <path
         android:fillColor="#00000000"
-        android:pathData="M37,54 C37,63.39 44.61,71 54,71 C63.39,71 71,63.39 71,54"
-        android:strokeColor="#FFFFFF"
+        android:pathData="M83.4,71 A34,34 0 0,1 54,88"
+        android:strokeColor="#38BDF8"
         android:strokeLineCap="round"
-        android:strokeWidth="4.5" />
+        android:strokeWidth="4" />
     <path
         android:fillColor="#00000000"
-        android:pathData="M54,71 L54,81 M45,81 L63,81"
-        android:strokeColor="#FFFFFF"
+        android:pathData="M24.6,71 A34,34 0 0,1 24.6,37"
+        android:strokeColor="#00F0FF"
         android:strokeLineCap="round"
-        android:strokeWidth="4.5" />
+        android:strokeWidth="4" />
+    <!-- Inner reactor ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,30 A24,24 0 1,1 53.9,30"
+        android:strokeColor="#2563EB"
+        android:strokeWidth="2.5" />
+    <!-- Glowing mic capsule core -->
+    <path
+        android:fillColor="#00F0FF"
+        android:pathData="M54,37 C50.13,37 47,40.13 47,44 L47,54 C47,57.87 50.13,61 54,61 C57.87,61 61,57.87 61,54 L61,44 C61,40.13 57.87,37 54,37 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M42,54 C42,60.63 47.37,66 54,66 C60.63,66 66,60.63 66,54"
+        android:strokeColor="#E0F2FE"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,66 L54,73 M47,73 L61,73"
+        android:strokeColor="#E0F2FE"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.2" />
 </vector>

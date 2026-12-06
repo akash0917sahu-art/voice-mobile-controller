@@ -2,6 +2,7 @@ package com.voicemobile.controller.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,9 +13,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.voicemobile.controller.domain.model.CommandLogEntry
+import com.voicemobile.controller.ui.theme.JarvisTheme
 import com.voicemobile.controller.ui.theme.StatusAmber
 import com.voicemobile.controller.ui.theme.StatusGreen
 import com.voicemobile.controller.ui.theme.StatusRed
@@ -37,87 +38,86 @@ import java.util.Locale
 fun CommandLogSection(
     logs: List<CommandLogEntry>,
     onClearLogs: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRerunCommand: ((String) -> Unit)? = null
 ) {
     val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Execution Log (${logs.size})",
-                style = MaterialTheme.typography.titleMedium
-            )
-            if (logs.isNotEmpty()) {
-                IconButton(onClick = onClearLogs) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteSweep,
-                        contentDescription = "Clear log"
-                    )
+        SciFiSectionHeader(
+            title = "Recent Activity",
+            subtitle = if (logs.isEmpty()) "No commands logged yet" else "${logs.size} interactions recorded",
+            trailing = {
+                if (logs.isNotEmpty()) {
+                    IconButton(onClick = onClearLogs) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = "Clear history logs",
+                            tint = JarvisTheme.colors.electricAccent
+                        )
+                    }
                 }
             }
-        }
+        )
 
         if (logs.isEmpty()) {
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                )
-            ) {
+            GlassCard(contentPadding = PaddingValues(18.dp)) {
                 Text(
-                    text = "No commands executed yet. Speak into the mic or run a test command above.",
+                    text = "Tap the JARVIS core or type a command in Hindi, English, or Hinglish to see live neural logs here.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
-            logs.forEach { entry ->
-                CommandLogItem(
-                    entry = entry,
-                    formattedTime = timeFormatter.format(Date(entry.timestampMillis))
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                logs.forEach { entry ->
+                    CommandLogItemCard(
+                        entry = entry,
+                        formattedTime = timeFormatter.format(Date(entry.timestampMillis)),
+                        onRerunCommand = onRerunCommand
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun CommandLogItem(
+fun CommandLogItemCard(
     entry: CommandLogEntry,
-    formattedTime: String
+    formattedTime: String,
+    onRerunCommand: ((String) -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-        )
+    val jarvisColors = JarvisTheme.colors
+    val statusColor = when {
+        !entry.success -> StatusRed
+        !entry.verified -> StatusAmber
+        else -> StatusGreen
+    }
+    val statusIcon = when {
+        !entry.success -> Icons.Rounded.ErrorOutline
+        !entry.verified -> Icons.Rounded.Warning
+        else -> Icons.Rounded.CheckCircle
+    }
+
+    GlassCard(
+        modifier = modifier,
+        glowAccent = statusColor,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(12.dp)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top
         ) {
             Icon(
-                imageVector = when {
-                    entry.success && entry.verified -> Icons.Rounded.CheckCircle
-                    entry.success -> Icons.Rounded.Warning
-                    else -> Icons.Rounded.ErrorOutline
-                },
+                imageVector = statusIcon,
                 contentDescription = null,
-                tint = when {
-                    entry.success && entry.verified -> StatusGreen
-                    entry.success -> StatusAmber
-                    else -> StatusRed
-                },
+                tint = statusColor,
                 modifier = Modifier
                     .padding(top = 2.dp)
                     .size(20.dp)
@@ -126,15 +126,16 @@ private fun CommandLogItem(
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "\"${entry.rawTranscript}\"",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = formattedTime,
                         style = MaterialTheme.typography.labelSmall,
@@ -144,13 +145,26 @@ private fun CommandLogItem(
                 Text(
                     text = entry.parsedSummary,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    color = jarvisColors.cyanGlow
                 )
                 Text(
                     text = entry.resultMessage,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (onRerunCommand != null && entry.rawTranscript.isNotBlank()) {
+                IconButton(
+                    onClick = { onRerunCommand(entry.rawTranscript) },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Replay,
+                        contentDescription = "Re-run command",
+                        tint = jarvisColors.electricAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }

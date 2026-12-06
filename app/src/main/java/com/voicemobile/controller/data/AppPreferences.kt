@@ -23,6 +23,12 @@ enum class AiProvider(val displayName: String, val defaultModel: String) {
     OPENAI_COMPATIBLE("OpenAI / Groq / Compatible", "gpt-4o-mini")
 }
 
+enum class AppThemeMode(val displayName: String) {
+    DARK_SCI_FI("Dark Sci-Fi (JARVIS)"),
+    LIGHT_HOLO("Light Holo"),
+    SYSTEM("Follow System")
+}
+
 data class UserSettings(
     val language: VoiceLanguage = VoiceLanguage.AUTO_DETECT,
     val ttsEnabled: Boolean = true,
@@ -34,7 +40,8 @@ data class UserSettings(
     val aiProvider: AiProvider = AiProvider.GEMINI,
     val aiApiKey: String = "",
     val aiModelName: String = "gemini-2.0-flash",
-    val aiBaseUrl: String = "https://api.openai.com/v1/chat/completions"
+    val aiBaseUrl: String = "https://api.openai.com/v1/chat/completions",
+    val themeMode: AppThemeMode = AppThemeMode.DARK_SCI_FI
 )
 
 class AppPreferences(context: Context) : CommandAliasStore {
@@ -73,6 +80,11 @@ class AppPreferences(context: Context) : CommandAliasStore {
     fun setContinuousListenEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_CONTINUOUS_LISTEN, enabled).apply()
         _settings.value = _settings.value.copy(continuousListenEnabled = enabled)
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+        _settings.value = _settings.value.copy(themeMode = mode)
     }
 
     /**
@@ -182,6 +194,10 @@ class AppPreferences(context: Context) : CommandAliasStore {
         val aiProvider = AiProvider.entries.firstOrNull { it.name == providerName }
             ?: AiProvider.GEMINI
 
+        val themeName = prefs.getString(KEY_THEME_MODE, AppThemeMode.DARK_SCI_FI.name)
+        val themeMode = AppThemeMode.entries.firstOrNull { it.name == themeName }
+            ?: AppThemeMode.DARK_SCI_FI
+
         val storedKey = prefs.getString(KEY_AI_API_KEY, "").orEmpty()
         val decryptedKey = SecureKeyStore.decrypt(storedKey)
 
@@ -198,7 +214,8 @@ class AppPreferences(context: Context) : CommandAliasStore {
             aiModelName = prefs.getString(KEY_AI_MODEL, aiProvider.defaultModel).orEmpty()
                 .ifBlank { aiProvider.defaultModel },
             aiBaseUrl = prefs.getString(KEY_AI_BASE_URL, "https://api.openai.com/v1/chat/completions")
-                .orEmpty().ifBlank { "https://api.openai.com/v1/chat/completions" }
+                .orEmpty().ifBlank { "https://api.openai.com/v1/chat/completions" },
+            themeMode = themeMode
         )
     }
 
@@ -215,6 +232,7 @@ class AppPreferences(context: Context) : CommandAliasStore {
         private const val KEY_AI_API_KEY = "ai_api_key"
         private const val KEY_AI_MODEL = "ai_model_name"
         private const val KEY_AI_BASE_URL = "ai_base_url"
+        private const val KEY_THEME_MODE = "app_theme_mode"
         private const val KEY_ALIASES_JSON = "custom_command_aliases_json"
     }
 }

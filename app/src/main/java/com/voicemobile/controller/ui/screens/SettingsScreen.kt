@@ -15,15 +15,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,10 +47,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.voicemobile.controller.data.AiProvider
+import com.voicemobile.controller.data.AppThemeMode
 import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.data.UserSettings
 import com.voicemobile.controller.domain.model.CommandAlias
 import com.voicemobile.controller.domain.model.SafeAliasTarget
+import com.voicemobile.controller.ui.components.GlassCard
+import com.voicemobile.controller.ui.theme.JarvisIndigo
+import com.voicemobile.controller.ui.theme.JarvisTheme
+import com.voicemobile.controller.ui.theme.StatusRed
 import com.voicemobile.controller.voice.VoiceLanguage
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -63,6 +68,7 @@ fun SettingsScreen(
     bridgeStatusMessage: String?,
     isRootBinaryPresent: Boolean,
     isRishBinaryPresent: Boolean,
+    onThemeModeSelected: (AppThemeMode) -> Unit,
     onLanguageSelected: (VoiceLanguage) -> Unit,
     onTtsToggle: (Boolean) -> Unit,
     onTtsRateChange: (Float) -> Unit,
@@ -78,6 +84,7 @@ fun SettingsScreen(
     onOpenBatterySettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val jarvisColors = JarvisTheme.colors
     var aiEnabledDraft by remember(settings.aiBrainEnabled) { mutableStateOf(settings.aiBrainEnabled) }
     var aiProviderDraft by remember(settings.aiProvider) { mutableStateOf(settings.aiProvider) }
     var aiKeyDraft by remember(settings.aiApiKey) { mutableStateOf(settings.aiApiKey) }
@@ -94,24 +101,72 @@ fun SettingsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Appearance / Theme Switcher Card
         item {
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                )
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+            GlassCard(glowAccent = jarvisColors.cyanGlow) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Contrast,
+                            contentDescription = null,
+                            tint = jarvisColors.cyanGlow
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "HUD Appearance & Theme",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = "Switch between Dark Sci-Fi Navy, Light Holo Glass, or your Android system theme.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    AppThemeMode.entries.forEach { mode ->
+                        val label = when (mode) {
+                            AppThemeMode.DARK_SCI_FI -> "Dark Sci-Fi (Default)"
+                            AppThemeMode.LIGHT_HOLO -> "Light Holo Glass"
+                            AppThemeMode.SYSTEM -> "Follow Android System"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onThemeModeSelected(mode) }
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = settings.themeMode == mode,
+                                onClick = { onThemeModeSelected(mode) }
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Language Selection Card
+        item {
+            GlassCard(glowAccent = jarvisColors.electricAccent) {
+                Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Rounded.Translate,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = jarvisColors.cyanGlow
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Preferred Language & Detection",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                     Spacer(modifier = Modifier.height(4.dp))
@@ -144,27 +199,21 @@ fun SettingsScreen(
             }
         }
 
+        // Voice & TTS Card
         item {
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+            GlassCard(glowAccent = jarvisColors.cyanGlow) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = jarvisColors.cyanGlow
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Natural Voice & Feedback",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
                     }
 
@@ -196,7 +245,7 @@ fun SettingsScreen(
                             Text(
                                 "${String.format(Locale.US, "%.2f", settings.ttsSpeechRate)}x",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
+                                color = jarvisColors.cyanGlow
                             )
                         }
                         Slider(
@@ -215,7 +264,7 @@ fun SettingsScreen(
                             Text(
                                 "${(settings.ttsVolume * 100).roundToInt()}%",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
+                                color = jarvisColors.cyanGlow
                             )
                         }
                         Slider(
@@ -225,7 +274,7 @@ fun SettingsScreen(
                         )
                     }
 
-                    HorizontalDivider()
+                    HorizontalDivider(color = jarvisColors.glassBorder)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -267,27 +316,21 @@ fun SettingsScreen(
             }
         }
 
+        // AI Language Model Brain Card
         item {
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+            GlassCard(glowAccent = JarvisIndigo) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Rounded.Psychology,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = JarvisIndigo
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "AI Language Model Brain (Optional)",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                     Text(
@@ -391,34 +434,28 @@ fun SettingsScreen(
                             text = aiTestStatus,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary
+                            color = jarvisColors.cyanGlow
                         )
                     }
                 }
             }
         }
 
+        // Command Learning (Custom Aliases) Card
         item {
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+            GlassCard(glowAccent = jarvisColors.electricAccent) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = jarvisColors.cyanGlow
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Command Learning (Custom Aliases)",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                     Text(
@@ -481,13 +518,16 @@ fun SettingsScreen(
                             aliasArgDraft = ""
                         },
                         enabled = aliasPhraseDraft.isNotBlank() &&
-                            (!selectedAliasTarget.requiresArgument || aliasArgDraft.isNotBlank())
+                            (!selectedAliasTarget.requiresArgument || aliasArgDraft.isNotBlank()),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = jarvisColors.electricAccent
+                        )
                     ) {
                         Text("Teach JARVIS")
                     }
 
                     if (aliases.isNotEmpty()) {
-                        HorizontalDivider()
+                        HorizontalDivider(color = jarvisColors.glassBorder)
                         aliases.forEach { alias ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -519,27 +559,21 @@ fun SettingsScreen(
             }
         }
 
+        // Optional Root / Shizuku Bridge Card
         item {
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+            GlassCard(glowAccent = StatusRed) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Rounded.Shield,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error
+                            tint = StatusRed
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Optional Root / Shizuku Bridge",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
                         )
                     }
 
@@ -579,7 +613,7 @@ fun SettingsScreen(
                             text = bridgeStatusMessage,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary
+                            color = jarvisColors.cyanGlow
                         )
                     }
                 }

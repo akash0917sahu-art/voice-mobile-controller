@@ -11,24 +11,48 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,17 +63,29 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.voicemobile.controller.data.AppThemeMode
 import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.ui.MainViewModel
+import com.voicemobile.controller.ui.components.JarvisEmblem
+import com.voicemobile.controller.ui.components.SciFiBackground
+import com.voicemobile.controller.ui.screens.AiChatScreen
 import com.voicemobile.controller.ui.screens.CommandsGuideScreen
-import com.voicemobile.controller.ui.screens.ControlScreen
+import com.voicemobile.controller.ui.screens.HistoryScreen
+import com.voicemobile.controller.ui.screens.HomeScreen
 import com.voicemobile.controller.ui.screens.SettingsScreen
+import com.voicemobile.controller.ui.theme.JarvisTheme
 import com.voicemobile.controller.ui.theme.VoiceMobileControllerTheme
 import com.voicemobile.controller.voice.VoiceLanguage
 
@@ -60,24 +96,28 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            VoiceMobileControllerTheme {
-                val mainViewModel: MainViewModel = viewModel()
+            val mainViewModel: MainViewModel = viewModel()
+            val settings by mainViewModel.settings.collectAsState()
+
+            VoiceMobileControllerTheme(themeMode = settings.themeMode) {
                 VoiceControllerRoot(viewModel = mainViewModel)
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun VoiceControllerRoot(viewModel: MainViewModel) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val jarvisColors = JarvisTheme.colors
 
     val settings by viewModel.settings.collectAsState()
     val aliases by viewModel.aliases.collectAsState()
     val permissions by viewModel.permissions.collectAsState()
     val listenerState by viewModel.listenerState.collectAsState()
+    val isThinking by viewModel.isThinking.collectAsState()
+    val isSpeaking by viewModel.isSpeaking.collectAsState()
     val partialTranscript by viewModel.partialTranscript.collectAsState()
     val rmsDb by viewModel.rmsDb.collectAsState()
     val listenerError by viewModel.listenerError.collectAsState()
@@ -86,7 +126,6 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
     val lastTrace by viewModel.lastPipelineTrace.collectAsState()
     val callState by viewModel.callState.collectAsState()
     val logs by viewModel.logs.collectAsState()
-    val lastParsedSummary by viewModel.lastParsedSummary.collectAsState()
     val aiTestStatus by viewModel.aiTestStatus.collectAsState()
     val bridgeStatusMessage by viewModel.bridgeStatusMessage.collectAsState()
     val navigateToCommandsTab by viewModel.navigateToCommandsTab.collectAsState()
@@ -97,7 +136,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
 
     LaunchedEffect(navigateToCommandsTab) {
         if (navigateToCommandsTab) {
-            selectedTab = 1
+            selectedTab = 2
             viewModel.consumeCommandsTabNavigation()
         }
     }
@@ -189,123 +228,309 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
         )
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("JARVIS Controller") },
-                actions = {
-                    FilterChip(
-                        selected = true,
-                        onClick = { showLanguageMenu = true },
-                        label = { Text(settings.language.shortLabel) }
-                    )
-                    DropdownMenu(
-                        expanded = showLanguageMenu,
-                        onDismissRequest = { showLanguageMenu = false }
+    val cycleThemeMode: () -> Unit = {
+        val next = when (settings.themeMode) {
+            AppThemeMode.DARK_SCI_FI -> AppThemeMode.LIGHT_HOLO
+            AppThemeMode.LIGHT_HOLO -> AppThemeMode.SYSTEM
+            AppThemeMode.SYSTEM -> AppThemeMode.DARK_SCI_FI
+        }
+        viewModel.setThemeMode(next)
+    }
+
+    SciFiBackground {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                Column(modifier = Modifier.statusBarsPadding()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        VoiceLanguage.entries.forEach { language ->
-                            DropdownMenuItem(
-                                text = { Text(language.displayName) },
-                                onClick = {
-                                    viewModel.setLanguage(language)
-                                    showLanguageMenu = false
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            JarvisEmblem(size = 36.dp, animated = true)
+                            Column {
+                                Text(
+                                    text = "J.A.R.V.I.S.",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        letterSpacing = 2.2.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Text(
+                                    text = "VOICE CONTROLLER HUD",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        letterSpacing = 1.2.sp
+                                    ),
+                                    color = jarvisColors.cyanGlow
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box {
+                                Surface(
+                                    onClick = { showLanguageMenu = true },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = jarvisColors.glassSurface,
+                                    border = BorderStroke(1.dp, jarvisColors.glassBorder)
+                                ) {
+                                    Text(
+                                        text = settings.language.shortLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = jarvisColors.cyanGlow,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
                                 }
-                            )
+                                DropdownMenu(
+                                    expanded = showLanguageMenu,
+                                    onDismissRequest = { showLanguageMenu = false }
+                                ) {
+                                    VoiceLanguage.entries.forEach { language ->
+                                        DropdownMenuItem(
+                                            text = { Text(language.displayName) },
+                                            onClick = {
+                                                viewModel.setLanguage(language)
+                                                showLanguageMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            IconButton(onClick = cycleThemeMode) {
+                                val themeIcon = when (settings.themeMode) {
+                                    AppThemeMode.DARK_SCI_FI -> Icons.Rounded.DarkMode
+                                    AppThemeMode.LIGHT_HOLO -> Icons.Rounded.LightMode
+                                    AppThemeMode.SYSTEM -> Icons.Rounded.AutoAwesome
+                                }
+                                Icon(
+                                    imageVector = themeIcon,
+                                    contentDescription = "Cycle theme",
+                                    tint = jarvisColors.cyanGlow,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            IconButton(onClick = { viewModel.setTtsEnabled(!settings.ttsEnabled) }) {
+                                Icon(
+                                    imageVector = if (settings.ttsEnabled) {
+                                        Icons.AutoMirrored.Rounded.VolumeUp
+                                    } else {
+                                        Icons.AutoMirrored.Rounded.VolumeOff
+                                    },
+                                    contentDescription = "Toggle voice feedback",
+                                    tint = if (settings.ttsEnabled) {
+                                        jarvisColors.electricAccent
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
+                    HorizontalDivider(color = jarvisColors.glassBorder.copy(alpha = 0.35f))
+                }
+            },
+            bottomBar = {
+                Column(modifier = Modifier.navigationBarsPadding()) {
+                    HorizontalDivider(color = jarvisColors.glassBorder.copy(alpha = 0.45f))
+                    NavigationBar(
+                        containerColor = jarvisColors.navBarBg,
+                        tonalElevation = 0.dp
+                    ) {
+                        val navItemColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = jarvisColors.cyanGlow,
+                            selectedTextColor = jarvisColors.cyanGlow,
+                            indicatorColor = jarvisColors.electricAccent.copy(alpha = 0.22f),
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
-                    IconButton(onClick = { viewModel.setTtsEnabled(!settings.ttsEnabled) }) {
-                        Icon(
-                            imageVector = if (settings.ttsEnabled) {
-                                Icons.AutoMirrored.Rounded.VolumeUp
-                            } else {
-                                Icons.AutoMirrored.Rounded.VolumeOff
-                            },
-                            contentDescription = "Toggle voice feedback"
+                        NavigationBarItem(
+                            selected = selectedTab == 0,
+                            onClick = { selectedTab = 0 },
+                            colors = navItemColors,
+                            icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                            label = {
+                                Text(
+                                    text = "Home",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 1,
+                            onClick = { selectedTab = 1 },
+                            colors = navItemColors,
+                            icon = { Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null) },
+                            label = {
+                                Text(
+                                    text = "AI Chat",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 2,
+                            onClick = { selectedTab = 2 },
+                            colors = navItemColors,
+                            icon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null) },
+                            label = {
+                                Text(
+                                    text = "Commands",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 3,
+                            onClick = { selectedTab = 3 },
+                            colors = navItemColors,
+                            icon = { Icon(Icons.Rounded.History, contentDescription = null) },
+                            label = {
+                                Text(
+                                    text = "History",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 4,
+                            onClick = { selectedTab = 4 },
+                            colors = navItemColors,
+                            icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                            label = {
+                                Text(
+                                    text = "Settings",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         )
                     }
                 }
-            )
-        },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Rounded.Mic, contentDescription = null) },
-                    label = { Text("Control") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null) },
-                    label = { Text("Commands") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                    label = { Text("Settings") }
-                )
             }
-        }
-    ) { innerPadding ->
-        when (selectedTab) {
-            0 -> ControlScreen(
-                permissions = permissions,
-                listenerState = listenerState,
-                continuousEnabled = settings.continuousListenEnabled,
-                rmsDb = rmsDb,
-                partialTranscript = partialTranscript,
-                lastParsedSummary = lastParsedSummary,
-                listenerError = listenerError,
-                conversationState = conversationState,
-                detectedLanguage = detectedLanguage,
-                lastTrace = lastTrace,
-                callState = callState,
-                logs = logs,
-                onMicClick = requestMicAndListen,
-                onContinuousToggle = handleContinuousToggle,
-                onRequestMic = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                onRequestContactsAndCall = requestContactsAndCall,
-                onOpenAccessibilitySettings = openAccessibilitySettings,
-                onOpenOverlaySettings = openOverlaySettings,
-                onOpenBatterySettings = openBatterySettings,
-                onSubmitTextCommand = viewModel::processCommand,
-                onClearLogs = viewModel::clearLogs,
-                modifier = Modifier.padding(innerPadding)
-            )
-
-            1 -> CommandsGuideScreen(
-                onTryCommand = { phrase ->
-                    viewModel.processCommand(phrase)
-                    selectedTab = 0
+        ) { innerPadding ->
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(160))
                 },
-                modifier = Modifier.padding(innerPadding)
-            )
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                label = "jarvis_tab_transition"
+            ) { tab ->
+                when (tab) {
+                    0 -> HomeScreen(
+                        permissions = permissions,
+                        listenerState = listenerState,
+                        isThinking = isThinking,
+                        isSpeaking = isSpeaking,
+                        rmsDb = rmsDb,
+                        partialTranscript = partialTranscript,
+                        listenerError = listenerError,
+                        continuousEnabled = settings.continuousListenEnabled,
+                        conversationState = conversationState,
+                        detectedLanguage = detectedLanguage,
+                        callState = callState,
+                        latestLog = logs.firstOrNull(),
+                        totalLogsCount = logs.size,
+                        onToggleListening = requestMicAndListen,
+                        onContinuousToggle = handleContinuousToggle,
+                        onRequestMic = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                        onRequestContactsAndCall = requestContactsAndCall,
+                        onOpenAccessibilitySettings = openAccessibilitySettings,
+                        onOpenOverlaySettings = openOverlaySettings,
+                        onOpenBatterySettings = openBatterySettings,
+                        onSubmitTextCommand = viewModel::processCommand,
+                        onNavigateToChat = { selectedTab = 1 },
+                        onNavigateToHistory = { selectedTab = 3 }
+                    )
 
-            else -> SettingsScreen(
-                settings = settings,
-                aliases = aliases,
-                aiTestStatus = aiTestStatus,
-                bridgeStatusMessage = bridgeStatusMessage,
-                isRootBinaryPresent = viewModel.isBridgeBinaryDetected(PrivilegedBridgeMode.ROOT_SU),
-                isRishBinaryPresent = viewModel.isBridgeBinaryDetected(PrivilegedBridgeMode.SHIZUKU_RISH),
-                onLanguageSelected = viewModel::setLanguage,
-                onTtsToggle = viewModel::setTtsEnabled,
-                onTtsRateChange = viewModel::setTtsSpeechRate,
-                onTtsVolumeChange = viewModel::setTtsVolume,
-                onContinuousToggle = handleContinuousToggle,
-                onSaveAiBrain = viewModel::setAiBrainConfig,
-                onTestAiBrain = viewModel::testAiBrainConnection,
-                onAddAlias = viewModel::addAlias,
-                onRemoveAlias = viewModel::removeAlias,
-                onBridgeModeSelected = viewModel::setPrivilegedBridgeMode,
-                onTestBridge = viewModel::testPrivilegedBridge,
-                onOpenAccessibilitySettings = openAccessibilitySettings,
-                onOpenBatterySettings = openBatterySettings,
-                modifier = Modifier.padding(innerPadding)
-            )
+                    1 -> AiChatScreen(
+                        permissions = permissions,
+                        listenerState = listenerState,
+                        isThinking = isThinking,
+                        isSpeaking = isSpeaking,
+                        rmsDb = rmsDb,
+                        partialTranscript = partialTranscript,
+                        listenerError = listenerError,
+                        conversationState = conversationState,
+                        detectedLanguage = detectedLanguage,
+                        callState = callState,
+                        lastPipelineTrace = lastTrace,
+                        logs = logs,
+                        onToggleListening = requestMicAndListen,
+                        onSubmitTextCommand = viewModel::processCommand
+                    )
+
+                    2 -> CommandsGuideScreen(
+                        onTryCommand = { phrase ->
+                            viewModel.processCommand(phrase)
+                            selectedTab = 1
+                        }
+                    )
+
+                    3 -> HistoryScreen(
+                        logs = logs,
+                        onClearLogs = viewModel::clearLogs,
+                        onRerunCommand = { phrase ->
+                            viewModel.processCommand(phrase)
+                            selectedTab = 1
+                        }
+                    )
+
+                    else -> SettingsScreen(
+                        settings = settings,
+                        aliases = aliases,
+                        aiTestStatus = aiTestStatus,
+                        bridgeStatusMessage = bridgeStatusMessage,
+                        isRootBinaryPresent = viewModel.isBridgeBinaryDetected(PrivilegedBridgeMode.ROOT_SU),
+                        isRishBinaryPresent = viewModel.isBridgeBinaryDetected(PrivilegedBridgeMode.SHIZUKU_RISH),
+                        onThemeModeSelected = viewModel::setThemeMode,
+                        onLanguageSelected = viewModel::setLanguage,
+                        onTtsToggle = viewModel::setTtsEnabled,
+                        onTtsRateChange = viewModel::setTtsSpeechRate,
+                        onTtsVolumeChange = viewModel::setTtsVolume,
+                        onContinuousToggle = handleContinuousToggle,
+                        onSaveAiBrain = viewModel::setAiBrainConfig,
+                        onTestAiBrain = viewModel::testAiBrainConnection,
+                        onAddAlias = viewModel::addAlias,
+                        onRemoveAlias = viewModel::removeAlias,
+                        onBridgeModeSelected = viewModel::setPrivilegedBridgeMode,
+                        onTestBridge = viewModel::testPrivilegedBridge,
+                        onOpenAccessibilitySettings = openAccessibilitySettings,
+                        onOpenBatterySettings = openBatterySettings
+                    )
+                }
+            }
         }
     }
 }

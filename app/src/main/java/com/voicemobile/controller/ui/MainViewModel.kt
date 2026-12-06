@@ -12,6 +12,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.voicemobile.controller.data.AiProvider
 import com.voicemobile.controller.data.AppPreferences
+import com.voicemobile.controller.data.AppThemeMode
 import com.voicemobile.controller.data.PrivilegedBridgeMode
 import com.voicemobile.controller.data.UserSettings
 import com.voicemobile.controller.domain.model.CommandAlias
@@ -106,10 +107,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _aiTestStatus = MutableStateFlow<String?>(null)
     val aiTestStatus: StateFlow<String?> = _aiTestStatus.asStateFlow()
 
+    private val _isThinking = MutableStateFlow(false)
+    val isThinking: StateFlow<Boolean> = _isThinking.asStateFlow()
+
     val listenerState: StateFlow<ListenerState>
     val partialTranscript: StateFlow<String>
     val rmsDb: StateFlow<Float>
     val listenerError: StateFlow<String?>
+    val isSpeaking: StateFlow<Boolean>
 
     init {
         ttsManager = TtsFeedbackManager(
@@ -128,6 +133,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         partialTranscript = voiceListener.partialText
         rmsDb = voiceListener.rmsDb
         listenerError = voiceListener.errorMessage
+        isSpeaking = ttsManager.isSpeaking
 
         val initialSettings = settings.value
         voiceListener.setLanguage(initialSettings.language)
@@ -253,6 +259,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ttsManager.setSpeechVolume(volume)
     }
 
+    fun setThemeMode(mode: AppThemeMode) {
+        preferences.setThemeMode(mode)
+    }
+
     fun setAiBrainConfig(
         enabled: Boolean,
         provider: AiProvider,
@@ -322,52 +332,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _lastParsedSummary.value = "Analyzing..."
 
         viewModelScope.launch {
-            var announced = false
-            val result = conversationManager.handleUtterance(
-                rawTranscript = trimmed,
-                preferredLanguageOverride = settings.value.language.fixedResponseLanguage,
-                privilegedMode = settings.value.privilegedBridgeMode,
-                onAnnounce = { announcement, lang ->
-                    if (settings.value.ttsEnabled && announcement.isNotBlank()) {
-                        announced = true
-                        ttsManager.speak(announcement, lang, queueAdd = false)
+            _isThinking.value = true
+            try {
+                var announced = false
+                val result = conversationManager.handleUtterance(
+                    rawTranscript = trimmed,
+                    preferredLanguageOverride = settings.value.language.fixedResponseLanguage,
+                    privilegedMode = settings.value.privilegedBridgeMode,
+                    onAnnounce = { announcement, lang ->
+                        if (settings.value.ttsEnabled && announcement.isNotBlank()) {
+                            announced = true
+                            ttsManager.speak(announcement, lang, queueAdd = false)
+                        }
+                    },
+                    onPermissionRequired = { permName ->
+                        _permissionRequestNeeded.value = permName
                     }
-                },
-                onPermissionRequired = { permName ->
-                    _permissionRequestNeeded.value = permName
-                }
-            )
-
-            val trace = conversationManager.lastPipelineTrace.value
-            if (trace?.entities?.intentName == "StopListening") {
-                setContinuousListening(false)
-                voiceListener.stopListening()
-            }
-
-            val summary = if (trace != null) {
-                "${trace.entities.intentName} (${trace.entities.source}) • [${result.detectedLanguage.name.lowercase()}]"
-            } else {
-                "${VoiceCommandParser.describe(VoiceCommand.Unknown(trimmed))} • [${result.detectedLanguage.name.lowercase()}]"
-            }
-            _lastParsedSummary.value = summary
-
-            val entry = CommandLogEntry(
-                id = logIdCounter.getAndIncrement(),
-                timestampMillis = System.currentTimeMillis(),
-                rawTranscript = trimmed,
-                parsedSummary = summary,
-                success = result.success,
-                resultMessage = result.message,
-                verified = result.verifiedCompletion
-            )
-            _logs.value = (listOf(entry) + _logs.value).take(60)
-
-            if (settings.value.ttsEnabled && result.spokenFeedback.isNotBlank()) {
-                ttsManager.speak(
-                    text = result.spokenFeedback,
-                    languageStyle = result.detectedLanguage,
-                    queueAdd = announced
                 )
+
+                val trace = conversationManager.lastPipelineTrace.value
+                if (trace?.entities?.intentName == "StopListening") {
+                    setContinuousListening(false)
+                    voiceListener.stopListening()
+                }
+
+                val summary = if (trace != null) {
+                    "${trace.entities.intentName} (${trace.entities.source}) • [${result.detectedLanguage.name.lowercase()}]"
+                } else {
+                    "${VoiceCommandParser.describe(VoiceCommand.Unknown(trimmed))} • [${result.detectedLanguage.name.lowercase()}]"
+                }
+                _lastParsedSummary.value = summary
+
+                val entry = CommandLogEntry(
+                    id = logIdCounter.getAndIncrement(),
+                    timestampMillis = System.currentTimeMillis(),
+                    rawTranscript = trimmed,
+                    parsedSummary = summary,
+                    success = result.success,
+                    resultMessage = result.message,
+                    verified = result.verifiedCompletion
+                )
+                _logs.value = (listOf(entry) + _logs.value).take(60)
+
+                if (settings.value.ttsEnabled && result.spokenFeedback.isNotBlank()) {
+                    ttsManager.speak(
+                        text = result.spokenFeedback,
+                        languageStyle = result.detectedLanguage,
+                        queueAdd = announced
+                    )
+                }
+            } finally {
+                _isThinking.value = false
             }
         }
     }
