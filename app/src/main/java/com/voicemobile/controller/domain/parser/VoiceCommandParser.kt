@@ -201,11 +201,15 @@ object VoiceCommandParser {
             "हाँ", "हां", "भेज दो", "भेजो", "कर दो", "लगा दो", "ठीक है"
         )
         if (text in confirmPhrases) return true
+        val prefixedConfirmPhrases = confirmPhrases + setOf(
+            "call", "call karo", "call kar do", "call lagao", "call laga do", "dial", "dial it",
+            "send message", "message bhejo", "कॉल करो", "कॉल लगाओ", "कॉल कर दो", "मैसेज भेजो"
+        )
         val withoutPrefix = text.replace(
             Regex("""^(?:yes|yeah|ok|okay|sure|haan|ha|haanji|हाँ|हां|ठीक\s+है)\s+"""),
             ""
         ).trim()
-        return withoutPrefix in confirmPhrases
+        return withoutPrefix in prefixedConfirmPhrases
     }
 
     private fun isCancelCommand(text: String): Boolean {

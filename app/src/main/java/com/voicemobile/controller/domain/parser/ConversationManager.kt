@@ -430,7 +430,11 @@ class ConversationManager(
 
         // Context 5: Confirming Phone Call
         if (currentState is ConversationState.AwaitingCallConfirmation) {
-            if (command is VoiceCommand.ConfirmAction) {
+            val isImplicitCallConfirm = command is VoiceCommand.CallContact &&
+                (command.contactQuery.isBlank() ||
+                    command.contactQuery.equals(currentState.contactName, ignoreCase = true) ||
+                    command.contactQuery.lowercase(Locale.ROOT) in setOf("haan", "ha", "yes", "हाँ"))
+            if (command is VoiceCommand.ConfirmAction || isImplicitCallConfirm) {
                 updateState(ConversationState.Idle)
                 stages.add("Permission Check")
                 stages.add("Execution")
