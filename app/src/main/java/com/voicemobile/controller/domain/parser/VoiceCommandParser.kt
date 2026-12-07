@@ -405,9 +405,9 @@ object VoiceCommandParser {
 
     private fun cleanContactQuery(raw: String): String {
         return raw
-            .replace(Regex("""^(?:whatsapp\s+(?:par|pe|mein|me)\s+|on\s+whatsapp\s+)""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""^(?:my|the|mere|meri|mera)\s+""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""^(?:dost|friend|mitr|yaar)\s+""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^(?:(?:whatsapp|व्हाट्सएप)\s+(?:par|pe|mein|me|पर|पे|में)\s+|on\s+whatsapp\s+|via\s+whatsapp\s+)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^(?:my|the|mere|meri|mera|मेरे|मेरी|मेरा)\s+""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""^(?:dost|friend|mitr|yaar|दोस्त|मित्र)\s+""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""[\p{Punct}।]+$"""), "")
             .trim()
     }
