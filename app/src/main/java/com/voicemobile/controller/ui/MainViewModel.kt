@@ -104,6 +104,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastVoiceTranscriptAtMillis: Long = 0L
     private var lastRetryableCommand: String = ""
     private var activeCommandJob: Job? = null
+    @Volatile
+    private var manualCoreTapActive: Boolean = false
 
     private lateinit var voiceListener: VoiceListenerManager
     private lateinit var ttsManager: TtsFeedbackManager
@@ -185,6 +187,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onPermissionRequired = {
                 _permissionRequestNeeded.value = "RECORD_AUDIO"
             },
+            onContinuousModeStopped = { reason ->
+                preferences.setContinuousListenEnabled(false)
+                VoiceForegroundService.stop(appContext)
+                if (!reason.isNullOrBlank()) {
+                    _lastParsedSummary.value = reason
+                }
+                rebuildDiagnostics()
+            },
             isInternetAvailable = { actionExecutor.isInternetAvailable() }
         )
 
@@ -203,6 +213,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val initialSettings = settings.value
+        // Keep Continuous switch strictly truthful: if app/service restarted cleanly, reflect actual mic state
+        if (initialSettings.continuousListenEnabled && !VoiceForegroundService.isRunning.value) {
+            preferences.setContinuousListenEnabled(false)
+        }
+        voiceListener.setContinuousMode(VoiceForegroundService.isRunning.value && initialSettings.continuousListenEnabled)
         voiceListener.setLanguage(initialSettings.language)
         ttsManager.setLanguage(initialSettings.language)
         ttsManager.setEnabled(initialSettings.ttsEnabled)
@@ -313,15 +328,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (ttsManager.isSpeaking.value) {
             ttsManager.stop()
+            manualCoreTapActive = true
             voiceListener.setContinuousMode(settings.value.continuousListenEnabled)
             voiceListener.startListening()
             return
         }
 
         if (listenerState.value != ListenerState.IDLE) {
+            manualCoreTapActive = false
             setContinuousListening(false)
             voiceListener.stopListening()
         } else {
+            manualCoreTapActive = true
             voiceListener.setContinuousMode(settings.value.continuousListenEnabled)
             if (settings.value.continuousListenEnabled) {
                 VoiceForegroundService.start(appContext)
@@ -605,6 +623,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             lastVoiceTranscriptAtMillis = now
         }
 
+        val bypassWakeForManualTap = manualCoreTapActive
+        if (fromVoiceInput) {
+            manualCoreTapActive = false
+        }
+
         _lastParsedSummary.value = "Analyzing..."
 
         activeCommandJob?.cancel()
@@ -616,7 +639,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     rawTranscript = trimmed,
                     preferredLanguageOverride = settings.value.language.fixedResponseLanguage,
                     privilegedMode = settings.value.privilegedBridgeMode,
-                    requireWakeWord = settings.value.wakeWordEnabled,
+                    requireWakeWord = settings.value.wakeWordEnabled && !bypassWakeForManualTap,
                     fromVoiceInput = fromVoiceInput,
                     onAnnounce = { announcement, lang ->
                         if (settings.value.ttsEnabled && announcement.isNotBlank()) {
@@ -630,6 +653,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
 
                 if (result.ignored) {
+                    val wakeHint = "Wake Gate: \"$trimmed\" सुन लिया — हैंड्स-फ़्री में \"Hey JARVIS\" बोलें या Core टैप करें"
+                    _lastParsedSummary.value = wakeHint
+                    _debugSnapshot.value = CommandDebugSnapshot(
+                        executionId = "WAKE-GATE",
+                        recognizedText = trimmed,
+                        detectedLanguage = result.detectedLanguage.name,
+                        detectedIntent = "WakeGateStandby",
+                        actionExecuted = "IgnoredPassiveSpeech",
+                        executionResult = "STANDBY (Waiting for \"Hey JARVIS\")",
+                        errorDetails = "None — Wake Word Gate is ON for background hands-free listening",
+                        aiStatus = currentAiStatusLabel(),
+                        ttsStatus = ttsManager.ttsStatus.value
+                    )
                     return@launch
                 }
 

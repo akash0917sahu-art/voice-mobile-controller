@@ -95,6 +95,7 @@ fun HomeScreen(
     rmsDb: Float,
     partialTranscript: String,
     listenerError: String?,
+    lastStatusNote: String? = null,
     conversationState: ConversationState,
     detectedLanguage: LanguageStyle,
     callState: DeviceCallState,
@@ -276,6 +277,12 @@ fun HomeScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = StatusRed
                         )
+                    } else if (!lastStatusNote.isNullOrBlank() && listenerState == ListenerState.IDLE) {
+                        Text(
+                            text = lastStatusNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = jarvisColors.cyanGlow
+                        )
                     }
 
                     // Continuous & Wake-Word Toggle Strip
@@ -325,7 +332,7 @@ fun HomeScreen(
                                 )
                                 Text(
                                     text = if (settings.wakeWordEnabled) {
-                                        "Active: speaks only after hearing \"JARVIS\""
+                                        "Hands-free requires \"JARVIS\" (tapping Core runs directly)"
                                     } else {
                                         "Off: executes all spoken phrases immediately"
                                     },

@@ -23,6 +23,8 @@ object AppNameMatcher {
         "सेटिंग्स" to listOf("settings"),
         "सेटिंग" to listOf("settings"),
         "मैप्स" to listOf("maps", "google maps"),
+        "गूगल मैप्स" to listOf("maps", "google maps"),
+        "गूगल मैप" to listOf("maps", "google maps"),
         "जीमेल" to listOf("gmail"),
         "फोन" to listOf("phone", "dialer", "contacts"),
         "डायलर" to listOf("phone", "dialer"),

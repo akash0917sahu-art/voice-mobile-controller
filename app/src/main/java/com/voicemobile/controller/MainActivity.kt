@@ -133,6 +133,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
     val partialTranscript by viewModel.partialTranscript.collectAsState()
     val rmsDb by viewModel.rmsDb.collectAsState()
     val listenerError by viewModel.listenerError.collectAsState()
+    val lastParsedSummary by viewModel.lastParsedSummary.collectAsState()
     val conversationState by viewModel.conversationState.collectAsState()
     val detectedLanguage by viewModel.lastDetectedLanguage.collectAsState()
     val lastTrace by viewModel.lastPipelineTrace.collectAsState()
@@ -560,6 +561,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                         rmsDb = rmsDb,
                         partialTranscript = partialTranscript,
                         listenerError = listenerError,
+                        lastStatusNote = lastParsedSummary,
                         conversationState = conversationState,
                         detectedLanguage = detectedLanguage,
                         callState = callState,
@@ -601,6 +603,7 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                         rmsDb = rmsDb,
                         partialTranscript = partialTranscript,
                         listenerError = listenerError,
+                        lastStatusNote = lastParsedSummary,
                         conversationState = conversationState,
                         detectedLanguage = detectedLanguage,
                         callState = callState,

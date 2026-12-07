@@ -239,5 +239,34 @@ class CoreFunctionalityFixTest {
         )
         assertFalse(waSendNoAcc.verifiedCompletion)
         assertTrue("Expected ACCESSIBILITY permission signal", requestedPermissions.contains("ACCESSIBILITY"))
+
+        // 7. Video-reported real phrases & Hindi weather/maps/Devanagari Suraj
+        assertEquals(VoiceCommand.GetWeather(null), SemanticIntentAnalyzer.analyze("आज का मौसम बताओ।").command)
+        assertEquals(VoiceCommand.OpenApp("google maps"), SemanticIntentAnalyzer.analyze("Google Maps खोलो।").command)
+        assertEquals(VoiceCommand.OpenApp("गूगल मैप्स"), SemanticIntentAnalyzer.analyze("गूगल मैप्स खोलो।").command)
+
+        manager.clearMemory()
+        val devSurajMsg = manager.handleUtterance("WhatsApp पर सूरज भाई को मैसेज भेजो।")
+        assertTrue(devSurajMsg.success)
+        assertTrue(manager.state.value is ConversationState.AwaitingMessageBody)
+        assertEquals("Suraj Bhai", (manager.state.value as ConversationState.AwaitingMessageBody).contactName)
+
+        // 8. Manual-tap bypasses wake gate (requireWakeWord=false), while passive continuous gates without "JARVIS"
+        manager.clearMemory()
+        val passiveIgnored = manager.handleUtterance(
+            "Suraj bhai ko call karo",
+            requireWakeWord = true,
+            fromVoiceInput = true
+        )
+        assertTrue(passiveIgnored.ignored)
+
+        val directTapCall = manager.handleUtterance(
+            "Suraj bhai ko call karo",
+            requireWakeWord = false,
+            fromVoiceInput = true
+        )
+        assertFalse(directTapCall.ignored)
+        assertTrue(directTapCall.success)
+        assertTrue(manager.state.value is ConversationState.AwaitingCallConfirmation)
     }
 }

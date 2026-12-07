@@ -369,10 +369,16 @@ object VoiceCommandParser {
         for (pattern in cityPatterns) {
             pattern.find(text)?.let { m ->
                 val candidate = m.groupValues[1]
-                    .replace(Regex("""^(mujhe|aaj|today|abhi|tell\s+me|what\s+is|whats|what's|show|check|the)\s*"""), "")
+                    .replace(
+                        Regex("""^(mujhe|aaj|today|abhi|tell\s+me|what\s+is|whats|what's|show|check|the|आज|अभी|मुझे|यहाँ|इधर|कल)\s*"""),
+                        ""
+                    )
                     .trim()
                 if (candidate.isNotEmpty() &&
-                    candidate !in setOf("mujhe", "aaj", "today", "abhi", "tell me", "what is", "whats", "what's", "kaisa", "कैसा")
+                    candidate !in setOf(
+                        "mujhe", "aaj", "today", "abhi", "tell me", "what is", "whats", "what's", "kaisa", "कैसा",
+                        "आज", "अभी", "मुझे", "यहाँ", "इधर", "कल", "आजकल"
+                    )
                 ) {
                     return VoiceCommand.GetWeather(candidate)
                 }

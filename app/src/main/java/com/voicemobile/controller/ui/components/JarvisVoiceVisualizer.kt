@@ -303,10 +303,11 @@ fun JarvisVoiceVisualizer(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Animated status label + subtitle
+        // Animated status label + subtitle (quick exit-before-enter prevents overlapping labels)
         AnimatedContent(
             targetState = visualState,
-            transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
+            contentAlignment = Alignment.Center,
+            transitionSpec = { fadeIn(tween(130, delayMillis = 70)) togetherWith fadeOut(tween(65)) },
             label = "visual_state_badge"
         ) { state ->
             val (badgeText, hintText) = when (state) {
@@ -326,6 +327,7 @@ fun JarvisVoiceVisualizer(
             }
 
             Column(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -334,15 +336,18 @@ fun JarvisVoiceVisualizer(
                     dotColor = accentColor,
                     textColor = MaterialTheme.colorScheme.onBackground
                 )
+                val showTranscript = (state == JarvisVisualState.LISTENING ||
+                    state == JarvisVisualState.PROCESSING ||
+                    state == JarvisVisualState.THINKING) && partialTranscript.isNotBlank()
                 Text(
-                    text = if (state == JarvisVisualState.LISTENING && partialTranscript.isNotBlank()) {
+                    text = if (showTranscript) {
                         "\"$partialTranscript\""
                     } else {
                         hintText
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (partialTranscript.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (partialTranscript.isNotBlank()) {
+                    fontWeight = if (showTranscript) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (showTranscript) {
                         accentColor
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant

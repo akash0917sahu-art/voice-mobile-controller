@@ -40,6 +40,7 @@ class VoiceListenerManager(
     private val onTranscriptFinalized: (String) -> Unit,
     private val onVoiceError: (VoiceErrorReport) -> Unit = {},
     private val onPermissionRequired: () -> Unit = {},
+    private val onContinuousModeStopped: (String?) -> Unit = {},
     private val isInternetAvailable: () -> Boolean = { checkConnectivity(context.applicationContext) }
 ) {
     private val appContext = context.applicationContext
@@ -69,7 +70,7 @@ class VoiceListenerManager(
         get() = checkRecognitionServiceAvailable()
 
     private val restartRunnable = Runnable {
-        if (continuousMode && !pausedForTts && _state.value == ListenerState.IDLE) {
+        if (continuousMode && !pausedForTts && speechRecognizer == null) {
             val token = stateMachine.beginInternalRestart()
             prepareAndStartRecognizer(token)
         }
@@ -134,7 +135,8 @@ class VoiceListenerManager(
         mainHandler.post {
             if (!pausedForTts) return@post
             pausedForTts = false
-            if (continuousMode && _state.value == ListenerState.IDLE) {
+            if (continuousMode && speechRecognizer == null) {
+                _state.value = ListenerState.LISTENING
                 scheduleRestart(450L)
             }
         }
@@ -180,6 +182,7 @@ class VoiceListenerManager(
     }
 
     private fun handlePermissionMissing() {
+        val wasContinuous = continuousMode
         continuousMode = false
         stateMachine.invalidateSession()
         cancelScheduledStartAndRestart()
@@ -188,11 +191,13 @@ class VoiceListenerManager(
         _rmsDb.value = 0f
         val report = stateMachine.buildPermissionDeniedReport()
         _errorMessage.value = report.message
+        if (wasContinuous) onContinuousModeStopped(report.message)
         onPermissionRequired()
         onVoiceError(report)
     }
 
     private fun handleServiceUnavailable() {
+        val wasContinuous = continuousMode
         continuousMode = false
         stateMachine.invalidateSession()
         cancelScheduledStartAndRestart()
@@ -201,6 +206,7 @@ class VoiceListenerManager(
         _rmsDb.value = 0f
         val report = stateMachine.buildServiceUnavailableReport()
         _errorMessage.value = report.message
+        if (wasContinuous) onContinuousModeStopped(report.message)
         onVoiceError(report)
     }
 
@@ -249,7 +255,8 @@ class VoiceListenerManager(
 
         val delayMs = maxOf(extraCooldownMs, if (needsUnbindCooldown) 160L else 0L)
         if (delayMs > 0L) {
-            _state.value = ListenerState.PROCESSING
+            // Stay visually in LISTENING rather than flashing PROCESSING during quick unbind settle
+            _state.value = ListenerState.LISTENING
             val runnable = Runnable {
                 pendingStartRunnable = null
                 if (stateMachine.isTokenActive(token)) {
@@ -349,7 +356,6 @@ class VoiceListenerManager(
 
             stateMachine.invalidateSession()
             releaseRecognizer()
-            _state.value = ListenerState.IDLE
             _rmsDb.value = 0f
 
             // Salvage partial transcript ONLY on silence/no-match if meaningful words were already heard
@@ -363,7 +369,10 @@ class VoiceListenerManager(
                     onTranscriptFinalized(salvagedPartial)
                 }
                 if (continuousMode && !pausedForTts) {
-                    scheduleRestart(600L)
+                    _state.value = ListenerState.LISTENING
+                    scheduleRestart(550L)
+                } else {
+                    _state.value = ListenerState.IDLE
                 }
                 return
             }
@@ -379,8 +388,11 @@ class VoiceListenerManager(
             }
 
             if (report.isFatal) {
+                val wasContinuous = continuousMode
                 continuousMode = false
+                _state.value = ListenerState.IDLE
                 _errorMessage.value = report.message
+                if (wasContinuous) onContinuousModeStopped(report.message)
                 if (report.category == VoiceErrorCategory.PERMISSION) {
                     onPermissionRequired()
                 }
@@ -390,6 +402,7 @@ class VoiceListenerManager(
 
             if (!continuousMode) {
                 if (!pausedForTts) {
+                    _state.value = ListenerState.IDLE
                     _errorMessage.value = report.message
                     onVoiceError(report)
                 }
@@ -401,10 +414,13 @@ class VoiceListenerManager(
             val backoffMs = stateMachine.nextContinuousRestartDelayMs(report.category, online)
             if (backoffMs == null) {
                 continuousMode = false
+                _state.value = ListenerState.IDLE
                 _errorMessage.value = report.message
+                onContinuousModeStopped(report.message)
                 onVoiceError(report)
             } else {
-                // Surface network/client errors visually without flooding normal command history
+                // Keep UI smoothly in LISTENING during scheduled continuous re-arm instead of flashing STANDBY
+                _state.value = ListenerState.LISTENING
                 if (report.category != VoiceErrorCategory.NO_MATCH &&
                     report.category != VoiceErrorCategory.TIMEOUT
                 ) {
@@ -420,7 +436,6 @@ class VoiceListenerManager(
 
             stateMachine.invalidateSession()
             releaseRecognizer()
-            _state.value = ListenerState.IDLE
             _rmsDb.value = 0f
 
             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -440,7 +455,10 @@ class VoiceListenerManager(
             }
 
             if (continuousMode && !pausedForTts) {
-                scheduleRestart(600L)
+                _state.value = ListenerState.LISTENING
+                scheduleRestart(550L)
+            } else {
+                _state.value = ListenerState.IDLE
             }
         }
 

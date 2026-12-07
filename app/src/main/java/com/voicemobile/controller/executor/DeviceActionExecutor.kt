@@ -814,7 +814,7 @@ class DeviceActionExecutor(
             listOf("youtube", "utube", "यूट्यूब") to ("com.google.android.youtube" to "YouTube"),
             listOf("chrome", "google chrome", "browser", "क्रोम") to ("com.android.chrome" to "Chrome"),
             listOf("settings", "setting", "सेटिंग्स", "सेटिंग") to ("com.android.settings" to "Settings"),
-            listOf("maps", "google maps", "मैप्स") to ("com.google.android.apps.maps" to "Maps"),
+            listOf("maps", "google maps", "मैप्स", "गूगल मैप्स", "गूगल मैप") to ("com.google.android.apps.maps" to "Maps"),
             listOf("camera", "कैमरा") to ("com.android.camera" to "Camera")
         )
         for ((aliases, pkgPair) in wellKnown) {
