@@ -603,7 +603,6 @@ private fun VoiceControllerRoot(viewModel: MainViewModel) {
                         rmsDb = rmsDb,
                         partialTranscript = partialTranscript,
                         listenerError = listenerError,
-                        lastStatusNote = lastParsedSummary,
                         conversationState = conversationState,
                         detectedLanguage = detectedLanguage,
                         callState = callState,
